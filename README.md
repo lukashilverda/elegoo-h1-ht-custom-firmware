@@ -10,10 +10,10 @@ Full replacement firmware for the **ELEGOO H1 HT filament dryer**. Run the dryer
 
 ## What you can do
 
-- **Dry by time or humidity.** Set a duration or choose a relative humidity target with a maximum run time. Pause or resume a cycle from the touchscreen.
+- **Dry by time or humidity.** Set a duration or combine a humidity target with a minimum time at chamber temperature and a maximum run time. Pause or resume a cycle from the touchscreen.
 - **Save your filament settings.** Choose from 12 built-in presets or use **Save current profile** to store the active temperature, duration and optional humidity target. Keep up to eight named profiles and adjust temperature quickly from Home.
 - **See how a cycle is going.** Track chamber temperature, heater temperature and relative humidity for the current or previous session. A saved cycle can be resumed after a restart.
-- **Control the dryer from the touchscreen.** Adjust spool rotation, lid detection, manual fan speed, screen timeout and which events make a sound.
+- **Control the dryer from the touchscreen.** Choose continuous, interval or disabled spool rotation in **Drying options**. Adjust lid detection, manual fan speed, screen timeout and sounds.
 - **Troubleshoot on the device.** Check live sensor readings, run component tests and review a persistent error log.
 
 <p align="center">
@@ -25,7 +25,9 @@ Full replacement firmware for the **ELEGOO H1 HT filament dryer**. Run the dryer
   <br><sub>Beta 0.17 touchscreen previews with example readings.</sub>
 </p>
 
-[Browse all screenshots](docs/screenshots/) · [Read the Beta 0.17 notes](docs/beta-0.17.md)
+[Browse all screenshots](docs/screenshots/) · [Beta 0.18 drying controls](docs/beta-0.18.md) · [Beta 0.17 notes](docs/beta-0.17.md)
+
+**Experimental UART** streams temperature, humidity and dryer status to a serial terminal. Enable it under **Settings → Experimental → UART**, confirm the restart and connect at **9600 baud, 8N1**. [Wiring, telemetry fields and messages](docs/uart-experiment.md)
 
 ## Install
 
@@ -35,9 +37,9 @@ The firmware is in beta. Physical validation of heating, fault handling and reco
 
 1. First update the dryer to the official firmware **v1.2.5**. Download the [official v1.2.5 firmware ZIP](https://wiki.elegoo.com/h1-ht/h1_ht_dryer_mcu_elegoo_spa001__v1.2.5.zip), prepare a FAT32 microSD card with the files from the ZIP, then follow [ELEGOO’s firmware update guide](https://wiki.elegoo.com/en/filament-dryer/h1-ht/firmware-update-guide). Unplug the dryer before opening the bottom cover.
 2. After the official update, check **Settings → About** and confirm the firmware version is **v1.2.5** before continuing.
-3. Get the custom firmware update ZIP from **Releases** when a packaged build is available, or [build it from source](#build-from-source). Read the notes for the version you install. [GitHub Releases](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/releases)
+3. Download the [Beta 0.18 microSD update ZIP](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/raw/refs/heads/main/downloads/ELEGOO_H1_HT_Beta_0.18.zip). It includes UART, hardware I²C and continuous spool rotation. [Version notes and SHA-256 checksum](docs/beta-0.18.md)
 4. Extract `ELEGOO_DryerBox.bin` from the custom ZIP to the root of an empty FAT32 microSD card. This is the only file needed for the custom update. Follow the same update guide to install it.
-5. Stay with the dryer during your first test cycle.
+5. After restarting, check that **Settings → About** shows **Beta 0.18**. To turn the spool throughout drying, select **Drying options → Spool rotation → Continuous** before starting. Stay with the dryer during your first test cycle.
 
 ### Return to factory firmware
 
@@ -71,12 +73,12 @@ make preview
 make package
 ```
 
-The update package is written to `firmware/build/ELEGOO_H1_HT_Beta_0.17.zip`. `make test` runs the cycle and journal tests and only needs the host tools. `make preview` writes framebuffer screenshots to `firmware/build/`.
+The update package is written to `firmware/build/ELEGOO_H1_HT_Beta_0.18.zip`. `make test` runs the cycle and journal tests and only needs the host tools. `make preview` writes framebuffer screenshots to `firmware/build/`.
 
 Set `LVGL_DIR` on the Make command line if LVGL is installed elsewhere. Use `NEWLIB_SYSROOT` if your newlib headers and libraries are installed in a separate sysroot.
 
 With Unicorn 2.1.4 installed, run the register tests from `firmware/`.
 
 ```sh
-python3 hardware_test.py build/h1ht-beta-0.17.bin
+python3 hardware_test.py build/h1ht-beta-0.18.bin
 ```

@@ -9,6 +9,10 @@ constexpr std::uint32_t extendedSignature = 0x48435432;
 constexpr std::uint32_t configSignature = 0x48435433;
 constexpr std::uint32_t checkpointSignature = 0x48434333;
 constexpr std::uint32_t erased = 0xffffffffu;
+// Flagged totals encode measured seconds for ordinary, unextended profiles.
+constexpr std::uint32_t exposureFlag = 1u << 31;
+// Volume occupies bits 16..22 (0..100). Earlier records always cleared bit 23.
+constexpr unsigned continuousRotation = 1u << 23;
 constexpr unsigned checkpointWords = 4;
 constexpr unsigned fullWords = 80;
 constexpr unsigned payloadAt = 5;
@@ -36,11 +40,13 @@ std::uint32_t fullCrc(std::uint32_t sequence, unsigned seconds, unsigned total, 
 
 Payload pack(const Settings& s, const FaultHistory& faults) {
     Payload data{};
-    data[0] = s.profile | (s.fahrenheit ? 1u << 8 : 0u) | (s.rotation ? 1u << 9 : 0u) |
+    data[0] = s.profile | (s.fahrenheit ? 1u << 8 : 0u) | (s.rotation != Rotation::off ? 1u << 9 : 0u) |
               (s.lidDetection ? 1u << 10 : 0u) | (s.highTemperature ? 1u << 11 : 0u) |
+              (s.rotation == Rotation::continuous ? continuousRotation : 0u) |
               (s.soundMask << 12) | (s.volume << 16) | (s.displayTimeout << 24);
     data[1] = s.customTemperature | ((s.customMinutes / customTimeStepMinutes) << 8) |
-              (s.customHumidity << 16);
+              (s.customHumidity << 16) | (s.uartEnabled ? 1u << 24 : 0u) |
+              ((s.customMinimumMinutes / customTimeStepMinutes) << 25);
     unsigned at = 2;
     for (const auto& item : s.filaments) {
         for (unsigned i = 0; i < profileNameLength; i += 4) {
@@ -48,7 +54,8 @@ Payload pack(const Settings& s, const FaultHistory& faults) {
             for (unsigned j = 0; j < 4; ++j) word |= std::uint32_t(std::uint8_t(item.name[i + j])) << (j * 8);
             data[at++] = word;
         }
-        data[at++] = item.temperature | ((item.minutes / customTimeStepMinutes) << 8) | (item.humidity << 16);
+        data[at++] = item.temperature | ((item.minutes / customTimeStepMinutes) << 8) | (item.humidity << 16) |
+                     ((item.minimumMinutes / customTimeStepMinutes) << 24);
     }
     for (auto entry : faults.entries) data[at++] = entry;
     return data;
@@ -58,15 +65,18 @@ Settings unpack(const Payload& data, FaultHistory& faults) {
     Settings s;
     s.profile = data[0] & 0xff;
     s.fahrenheit = data[0] & (1u << 8);
-    s.rotation = data[0] & (1u << 9);
+    s.rotation = data[0] & (1u << 9) ? Rotation::interval : Rotation::off;
+    if (data[0] & continuousRotation) s.rotation = Rotation::continuous;
     s.lidDetection = data[0] & (1u << 10);
     s.highTemperature = data[0] & (1u << 11);
     s.soundMask = (data[0] >> 12) & 0xf;
-    s.volume = (data[0] >> 16) & 0xff;
+    s.volume = (data[0] >> 16) & 0x7f;
     s.displayTimeout = data[0] >> 24;
     s.customTemperature = data[1] & 0xff;
     s.customMinutes = ((data[1] >> 8) & 0xff) * customTimeStepMinutes;
     s.customHumidity = (data[1] >> 16) & 0xff;
+    s.uartEnabled = data[1] & (1u << 24);
+    s.customMinimumMinutes = (data[1] >> 25) * customTimeStepMinutes;
     unsigned at = 2;
     for (auto& item : s.filaments) {
         for (unsigned i = 0; i < profileNameLength; i += 4) {
@@ -77,15 +87,22 @@ Settings unpack(const Payload& data, FaultHistory& faults) {
         item.temperature = program & 0xff;
         item.minutes = ((program >> 8) & 0xff) * customTimeStepMinutes;
         item.humidity = (program >> 16) & 0xff;
+        item.minimumMinutes = (program >> 24) * customTimeStepMinutes;
     }
     for (auto& entry : faults.entries) entry = data[at++];
     return s;
 }
 
+void readTotal(SavedCycle& cycle, std::uint32_t stored) {
+    cycle.effectiveSeconds = (stored & exposureFlag) ? stored & ~exposureFlag : 0;
+    cycle.totalSeconds = (stored & exposureFlag) ? cycle.settings.durationSeconds() : stored;
+}
+
 bool validTimes(const SavedCycle& cycle) {
-    if (!cycle.seconds) return !cycle.totalSeconds;
+    if (!cycle.seconds) return !cycle.totalSeconds && !cycle.effectiveSeconds;
     const auto base = cycle.settings.durationSeconds();
-    return cycle.seconds <= cycle.totalSeconds && cycle.totalSeconds >= base &&
+    return cycle.seconds <= cycle.totalSeconds && cycle.effectiveSeconds <= cycle.totalSeconds - cycle.seconds &&
+           cycle.totalSeconds >= base &&
            cycle.totalSeconds <= maxTimedSeconds &&
            (!cycle.settings.humidityTarget() || cycle.totalSeconds == base);
 }
@@ -99,7 +116,7 @@ bool readLegacy(unsigned word, std::uint32_t header, std::uint32_t sequence, Sav
     auto& s = cycle.settings;
     s.profile = payload & 0xf;
     s.fahrenheit = payload & 0x10;
-    s.rotation = payload & 0x20;
+    s.rotation = payload & 0x20 ? Rotation::interval : Rotation::off;
     s.lidDetection = payload & 0x40;
     // The previous switch muted startup/session sounds while faults still sounded.
     s.soundMask = payload & 0x80 ? allSounds : soundError;
@@ -169,9 +186,10 @@ SavedCycle Journal::load() {
                 if (page != page_ || configSequence != sequence_ || configWord != fullAt_) continue;
                 auto checkpoint = result;
                 checkpoint.seconds = read(word + 1);
-                checkpoint.totalSeconds = read(word + 2);
+                const auto stored = read(word + 2);
+                readTotal(checkpoint, stored);
                 if (validTimes(checkpoint) &&
-                    read(word + 3) == ~stateCrc(configSequence, checkpoint.seconds, checkpoint.totalSeconds)) {
+                    read(word + 3) == ~stateCrc(configSequence, checkpoint.seconds, stored)) {
                     result = checkpoint;
                 }
                 continue;
@@ -186,10 +204,12 @@ SavedCycle Journal::load() {
                 Payload data{};
                 for (unsigned i = 0; i < data.size(); ++i) data[i] = read(word + payloadAt + i);
                 cycle.seconds = read(word + 2);
-                cycle.totalSeconds = read(word + 3);
-                if (read(word + 4) != fullCrc(sequence, cycle.seconds, cycle.totalSeconds, data)) continue;
+                const auto stored = read(word + 3);
+                if (read(word + 4) != fullCrc(sequence, cycle.seconds, stored, data)) continue;
                 cycle.settings = unpack(data, events);
-                if (!cycle.settings.valid() || !validTimes(cycle)) continue;
+                if (!cycle.settings.valid()) continue;
+                readTotal(cycle, stored);
+                if (!validTimes(cycle)) continue;
                 config = true;
                 configSequence = sequence;
                 configWord = word;
@@ -234,10 +254,12 @@ bool Journal::save(SavedCycle cycle, const FaultHistory& faults) {
         same = false;
     }
 
+    const auto stored = cycle.effectiveSeconds && cycle.totalSeconds == cycle.settings.durationSeconds()
+        ? exposureFlag | cycle.effectiveSeconds : cycle.totalSeconds;
     bool committed;
     if (same) {
-        committed = program(word + 1, cycle.seconds) && program(word + 2, cycle.totalSeconds) &&
-                    program(word + 3, ~stateCrc(sequence_, cycle.seconds, cycle.totalSeconds)) &&
+        committed = program(word + 1, cycle.seconds) && program(word + 2, stored) &&
+                    program(word + 3, ~stateCrc(sequence_, cycle.seconds, stored)) &&
                     program(word, checkpointSignature);
     } else {
         const auto sequence = sequence_ + 1;
@@ -245,8 +267,8 @@ bool Journal::save(SavedCycle cycle, const FaultHistory& faults) {
             if (!program(word + payloadAt + i, data[i])) return false;
         }
         committed = program(word + 1, sequence) && program(word + 2, cycle.seconds) &&
-                    program(word + 3, cycle.totalSeconds) &&
-                    program(word + 4, fullCrc(sequence, cycle.seconds, cycle.totalSeconds, data)) &&
+                    program(word + 3, stored) &&
+                    program(word + 4, fullCrc(sequence, cycle.seconds, stored, data)) &&
                     program(word, configSignature);
         if (committed) {
             fullAt_ = word;

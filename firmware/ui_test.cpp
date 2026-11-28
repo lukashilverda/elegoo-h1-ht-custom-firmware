@@ -63,13 +63,17 @@ void swipe(int x, int y, int dx, int dy) {
     for (int i = 0; i < 20; ++i) tick();
 }
 
-bool hasLabel(lv_obj_t* object, const char* label) {
+lv_obj_t* findLabel(lv_obj_t* object, const char* label) {
     if (lv_obj_check_type(object, &lv_label_class) &&
-        std::strcmp(lv_label_get_text(object), label) == 0) return true;
+        std::strcmp(lv_label_get_text(object), label) == 0) return object;
     for (unsigned i = 0; i < lv_obj_get_child_cnt(object); ++i) {
-        if (hasLabel(lv_obj_get_child(object, static_cast<int>(i)), label)) return true;
+        if (auto* match = findLabel(lv_obj_get_child(object, static_cast<int>(i)), label)) return match;
     }
-    return false;
+    return nullptr;
+}
+
+bool hasLabel(lv_obj_t* object, const char* label) {
+    return findLabel(object, label) != nullptr;
 }
 
 void checkProfileSelection(lv_obj_t* selected, lv_obj_t* other) {
@@ -167,7 +171,11 @@ int main(int argc, char* argv[]) {
     saveFrame(output, "options");
     assert(!hasLabel(lv_scr_act(), "Dry to humidity"));
     tap(ui, 390, 235, Action::lid);
+    assert(hasLabel(lv_scr_act(), "Interval"));
     tap(ui, 390, 160, Action::rotate);
+    cycle.settings.nextRotation();
+    ui.update(cycle, sample);
+    assert(hasLabel(lv_scr_act(), "Continuous"));
     assert(hasLabel(lv_scr_act(), "Manual fan"));
     tap(ui, 312, 88, Action::manualFan);
     assert(ui.sliderValue() > 40 && ui.sliderValue() < 60);
@@ -384,6 +392,45 @@ int main(int argc, char* argv[]) {
     assert(ui.sliderValue() == 4);
     saveFrame(output, "display");
 
+    ui.show(Page::settings, cycle);
+    tick();
+    auto* settingsList = lv_obj_get_child(lv_obj_get_child(lv_scr_act(), -1), -1);
+    auto* experimental = lv_obj_get_child(settingsList, 5);
+    assert(hasLabel(experimental, "Experimental"));
+    lv_obj_scroll_to_view(experimental, LV_ANIM_OFF);
+    tick();
+    tap(ui, 243, (experimental->coords.y1 + experimental->coords.y2) / 2, Action::experimental);
+    ui.show(Page::experimental, cycle);
+    tick();
+    const auto uartToggle = [] {
+        return lv_obj_get_child(lv_obj_get_child(lv_obj_get_child(lv_scr_act(), -1), 0), -1);
+    };
+    assert(!lv_obj_has_state(uartToggle(), LV_STATE_CHECKED));
+    tap(ui, 380, 107, Action::uartToggle);
+    tap(ui, 240, 182, Action::uartMessages);
+    tap(ui, 265, 255, Action::temperatureLimit);
+    saveFrame(output, "experimental");
+    ui.show(Page::uartRestart, cycle);
+    tick();
+    assert(hasLabel(lv_scr_act(), "Enable UART?"));
+    tap(ui, 362, 244, Action::confirm);
+    ui.show(Page::uartMessages, cycle);
+    assert(hasLabel(lv_scr_act(), "UART is off."));
+    cycle.settings.uartEnabled = true;
+    ui.show(Page::experimental, cycle);
+    tick();
+    assert(lv_obj_has_state(uartToggle(), LV_STATE_CHECKED));
+    ui.show(Page::uartRestart, cycle);
+    assert(hasLabel(lv_scr_act(), "Disable UART?"));
+    ui.show(Page::uartMessages, cycle);
+    assert(hasLabel(lv_scr_act(), "Waiting for a message"));
+    const char* received = "Hallo via de UART!\nTweede bericht";
+    ui.updateUartMessages(received);
+    assert(hasLabel(lv_scr_act(), received));
+    saveFrame(output, "uart-messages");
+    tap(ui, 36, 30, Action::back);
+    cycle.settings.uartEnabled = false;
+
     ui.show(Page::units, cycle);
     tick();
     tap(ui, 353, 123, Action::fahrenheit);
@@ -408,7 +455,7 @@ int main(int argc, char* argv[]) {
     tap(ui, 355, 190, Action::allTests);
     tap(ui, 102, 270, static_cast<Action>(static_cast<unsigned>(Action::testBase) + SelfTest::count));
 
-    Cycle recovery({{11, false, true, true, true}, 245});
+    Cycle recovery({{11, false, Rotation::interval, true, true}, 245});
     ui.show(Page::recovery, recovery);
     saveFrame(output, "recovery");
     tap(ui, 344, 230, Action::confirm);
@@ -445,10 +492,21 @@ int main(int argc, char* argv[]) {
     ui.show(Page::profileProgram, cycle, context);
     saveFrame(output, "profile-program");
     assert(hasLabel(lv_scr_act(), "20% RH") && hasLabel(lv_scr_act(), "Maximum duration"));
-    swipe(270, 260, 0, -120);
-    assert(ui.takeAction() == Action::none);
-    tap(ui, 431, 284, Action::setHumidity);
+    auto* rhLabel = findLabel(lv_scr_act(), "Humidity target");
+    lv_obj_scroll_to_view(lv_obj_get_parent(rhLabel), LV_ANIM_OFF);
+    tick();
+    auto* rhTrack = lv_obj_get_child(lv_obj_get_parent(rhLabel), -1);
+    lv_area_t bounds{};
+    lv_obj_get_coords(rhTrack, &bounds);
+    tap(ui, bounds.x2, (bounds.y1 + bounds.y2) / 2, Action::setHumidity);
     assert(ui.sliderValue() == 99);
+    auto* minLabel = findLabel(lv_scr_act(), "Min. time at temp");
+    lv_obj_scroll_to_view(lv_obj_get_parent(minLabel), LV_ANIM_OFF);
+    tick();
+    auto* minTrack = lv_obj_get_child(lv_obj_get_parent(minLabel), -1);
+    lv_obj_get_coords(minTrack, &bounds);
+    tap(ui, bounds.x2, (bounds.y1 + bounds.y2) / 2, Action::setMinimum);
+    assert(ui.sliderValue() == custom.minutes / customTimeStepMinutes - 1);
     ui.show(Page::faultLog, cycle, context);
     saveFrame(output, "error-log");
     tap(ui, 444, 33, Action::nextLog);

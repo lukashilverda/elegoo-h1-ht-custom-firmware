@@ -210,13 +210,13 @@ class Board:
             self.write(ADC, 1 << 1)
             self.write(ADC + 0x4C, 3908)
 
-    def call(self, name, *arguments):
+    def call(self, name, *arguments, timeout=1_000_000):
         for register, argument in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), arguments):
             self.cpu.reg_write(register, argument)
         for i, argument in enumerate(arguments[4:]):
             self.write(self.cpu.reg_read(UC_ARM_REG_SP) + 4 * i, argument)
         self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
-        self.cpu.emu_start(self.symbols[name] | 1, RETURN, timeout=1_000_000)
+        self.cpu.emu_start(self.symbols[name] | 1, RETURN, timeout=timeout)
         assert self.cpu.reg_read(UC_ARM_REG_PC) == RETURN, name
         return self.cpu.reg_read(UC_ARM_REG_R0)
 
@@ -683,7 +683,239 @@ def test_flash(board):
     assert board.read(FMC_CTL) == 1 << 7
 
 
-def test_boot(board, recovery=False, muted=False):
+def test_uart_pins(board, stuck=False, recover=False):
+    reset_address = RCU + 0x0c
+    tx = 1 << 14
+    resets = []
+
+    def observe_reset(_cpu, _access, _address, _size, value, _user):
+        if value & 5:
+            resets.append(value & 5)
+
+    def read_pads(_cpu, _access, address, _size, _value, _user):
+        if not stuck or (recover and resets):
+            board.write(address, board.read(PA + 0x0c) & tx)
+
+    reset_hook = board.cpu.hook_add(UC_HOOK_MEM_WRITE, observe_reset, begin=reset_address, end=reset_address)
+    pad_hook = board.cpu.hook_add(UC_HOOK_MEM_READ, read_pads, begin=PA + 8, end=PA + 8)
+    board.call("h1::cold::uart::preparePins()")
+    board.cpu.hook_del(pad_hook)
+    board.cpu.hook_del(reset_hook)
+    assert resets == ([5] if stuck else [])
+    assert (board.read(PA + 4) >> 24) & 0xf == (4 if stuck and not recover else 2)
+
+
+def test_uart(board):
+    prefix = "h1::cold::uart::"
+    update = prefix + "update(unsigned long, h1::cold::uart::Sample const&)"
+    rx, tx = 1 << 13, 1 << 14
+    timer, exti = 0x40000000, 0x40010400
+    enabled, flags, counter = timer + 0x0c, timer + 0x10, timer + 0x24
+    tx_compare, rx_compare = timer + 0x34, timer + 0x38
+    tx_event, rx_event = 2, 4
+    # These direct calls bypass boot(), which normally copies initialized data into SRAM.
+    data_start = board.symbols["_data_start"]
+    data_size = board.symbols["_data_end"] - data_start
+    data = board.cpu.mem_read(board.symbols["_data_load"], data_size)
+    board.cpu.mem_write(data_start, bytes(data))
+    board.call("h1::board::initialize()", timeout=5_000_000)
+    clock = board.call("h1::board::coreClockHz()")
+    assert clock in (8_000_000, 48_000_000, 120_000_000)
+    baud = 9600
+    bit_ticks = (clock + baud // 2) // baud
+    # Model a 16 MHz serial adapter with 8x oversampling and an integer baud divisor.
+    usb_clock = 16_000_000
+    adapter_divisor = (usb_clock + 4 * baud) // (8 * baud)
+    adapter_bit_ticks = (clock * adapter_divisor * 8 + usb_clock // 2) // usb_clock
+    test_uart_pins(board)
+    board.hw("initialize()")
+    board.write(exti, (1 << 8) | (1 << 12))
+    board.call(prefix + "initialize()")
+    started_at = board.read(board.ticks)
+    assert (board.read(0x40010004) >> 24) & 7 == 4
+    assert (board.read(PA + 4) >> 20) & 0xff == 0x28
+    assert board.read(FLASH + (16 + 28) * 4) == board.symbols["UartTimer_Handler"] | 1
+    assert board.read(FLASH + (16 + 40) * 4) == board.symbols["UartRxEdge_Handler"] | 1
+    assert board.read(0xE000E100) & (1 << 28) and board.read(0xE000E104) & (1 << 8)
+    assert board.read(timer) == 1 and board.read(enabled) == 0
+    assert board.read(timer + 0x2c) == 0xffff
+    assert board.read(exti) == (1 << 8) | rx and board.read(exti + 0x0c) & rx
+    assert not (board.read(exti + 8) & rx or board.read(0x40010014) & 0xf0)
+
+    elapsed = 0xff00  # Exercise wraparound at the start of the first frame.
+    rx_high = True
+    board.write(counter, elapsed)
+    board.write(PA + 8, board.read(PA + 8) | rx)
+
+    def at_time(when):
+        nonlocal elapsed
+        elapsed = when
+        board.write(counter, when & 0xffff)
+
+    def deadline(compare):
+        return elapsed + ((board.read(compare) - elapsed) & 0xffff)
+
+    def compare_interrupt(events):
+        board.write(flags, events)
+        board.call("UartTimer_Handler")
+        # The real timer uses write-zero-to-clear flags.
+        board.write(flags, 0)
+        board.write(exti + 0x14, 0)
+
+    def bits(value):
+        return [0, *((value >> bit) & 1 for bit in range(8)), 1]
+
+    def wire(data):
+        return [bit for value in data for bit in bits(value)]
+
+    def exchange(incoming=()):
+        nonlocal rx_high
+        first_edge = elapsed + bit_ticks
+        index = 0
+        outgoing = []
+        last_tx = None
+        while index < len(incoming) or board.read(enabled) & (tx_event | rx_event):
+            channels = board.read(enabled)
+            edge_at = first_edge + index * adapter_bit_ticks if index < len(incoming) else float("inf")
+            tx_at = deadline(tx_compare) if channels & tx_event else float("inf")
+            rx_at = deadline(rx_compare) if channels & rx_event else float("inf")
+            when = min(edge_at, tx_at, rx_at)
+            assert when >= elapsed and len(outgoing) < 4000
+            at_time(when)
+            if when == edge_at:
+                high = incoming[index]
+                index += 1
+                board.write(PA + 8, (board.read(PA + 8) & ~rx) | (rx if high else 0))
+                if not high and rx_high and board.read(exti) & rx:
+                    board.write(exti + 0x14, rx)
+                    board.call("UartRxEdge_Handler")
+                    board.write(exti + 0x14, 0)
+                rx_high = high
+            pending = (tx_event if when == tx_at else 0) | (rx_event if when == rx_at else 0)
+            if pending:
+                compare_interrupt(pending)
+                if pending & tx_event and board.read(enabled) & tx_event:
+                    if last_tx is not None:
+                        assert elapsed - last_tx == bit_ticks
+                    last_tx = elapsed
+                    outgoing.append(bool(board.read(PA + 0x0c) & tx))
+        return outgoing
+
+    def message(index):
+        pointer = board.call(prefix + "message(unsigned int)", index)
+        return bytes(board.cpu.mem_read(pointer, 97)).split(b"\0", 1)[0]
+
+    board.write(PA + 8, 1 << 1)
+    board.write(PC + 8, VENT_READY)
+    board.publish(10, vent=2, fan=True, restart=True, warmup=False)
+    for now in range(10, 1000, 10):
+        board.tick(now, fan_pulse=True)
+        board.write(FAN_FLAGS, 0)
+    sample_address = 0x20000100
+    board.cpu.mem_write(sample_address, struct.pack("<iiiBBB x", -125, 4510, -1, 1, 1, 1))
+    telemetry_address = sample_address + 16
+    board.hw("telemetry()", telemetry_address)
+    captures, _, exhaust_closed, inlet_closed = struct.unpack("<IIBB", board.cpu.mem_read(telemetry_address, 10))
+    assert (captures, exhaust_closed, inlet_closed) == (99, 1, 0)
+    board.cpu.mem_write(telemetry_address, struct.pack("<IIBB2xIBBBx", captures, 80, 1, 0, 2, 2, 1, 0))
+    board.cpu.mem_write(telemetry_address + 20, struct.pack("<IIII", 321, 55, 42, 2))
+    board.call(update, started_at + 999, sample_address)
+    assert not board.read(enabled) & tx_event and board.read(PA + 0x0c) & tx
+    board.call(update, started_at + 1000, sample_address)
+    assert deadline(tx_compare) - elapsed == bit_ticks
+    expected = (b"chamber_C:-1.2,heater_C:45.1,rh_pct:0.0,lid_open:1,fan_rpm_est:2970,fan_fg_Hz:99.0,"
+                b"fan_pwm_pct:80,heat_on:0,exhaust_closed:1,exhaust_drive:1,exhaust_fault:0,inlet_closed:0,"
+                b"inlet_drive:-1,inlet_fault:1,chamber_valid:1,heater_valid:1,rh_valid:0,"
+                + f"ms:{started_at + 1000},target_C:55,phase:2,at_temp_s:42,heat_ticks:321\r\n".encode())
+    transmitted = exchange(wire(b"Hallo UART!\r\n"))
+    decoded = bytes(sum(transmitted[start + bit + 1] << bit for bit in range(8))
+                    for start in range(0, len(transmitted), 10))
+    assert transmitted == wire(expected), decoded
+    assert board.read(enabled) == 0 and board.read(PA + 0x0c) & tx
+    board.call(update, 1300, sample_address)
+    assert board.call(prefix + "messageCount()") == 1 and message(0) == b"Hallo UART!"
+    assert board.call(prefix + "takeMessagesChanged()")
+    assert not board.call(prefix + "takeMessagesChanged()")
+
+    # A bad stop bit must not replace the displayed message.
+    exchange(wire(b"bad")[:-1] + [False, True] + wire(b"\n"))
+    board.call(update, 1350, sample_address)
+    assert not board.call(prefix + "takeMessagesChanged()")
+    assert message(0) == b"Hallo UART!"
+
+    exchange(wire(b"12345\tOK\n"))
+    board.call(update, 1400, sample_address)
+    assert board.call(prefix + "takeMessagesChanged()")
+    assert message(0) == b"Hallo UART!" and message(1) == b"12345 OK"
+    exchange(wire(b"0\n1\n2\n3\n4\n5\n6\n7\n"))
+    board.call(update, 1500, sample_address)
+    assert board.call(prefix + "messageCount()") == 8 and message(0) == b"0" and message(7) == b"7"
+
+    board.call(update, started_at + 2000, sample_address)
+    at_time(deadline(tx_compare))
+    compare_interrupt(tx_event)
+    assert not board.read(PA + 0x0c) & tx
+    at_time(deadline(tx_compare) + bit_ticks // 2)
+    compare_interrupt(tx_event)
+    assert not board.read(enabled) & tx_event and board.read(PA + 0x0c) & tx
+    board.call(update, started_at + 3000, sample_address)
+    assert exchange()[:30] == wire(b"\r\nc")
+
+
+def test_uart_toggle(board, was_enabled=False):
+    board.has_real_inputs = True
+    board.write(PC + 8, VENT_READY | 1)
+    start = None
+    reset_requested = False
+    labels = []
+    taps = [(43, 254), None, None, False, False, (240, 135), (384, 105), (345, 230)]
+
+    def touch(cpu, _address, _size, _user):
+        nonlocal start
+        now = board.read(board.ticks)
+        if start is None and board.home_at is not None:
+            start = board.home_at + 100
+        down = False
+        if start is not None and now >= start:
+            index, elapsed = divmod(now - start, 260)
+            if index >= len(taps):
+                cpu.emu_stop()
+                return
+            target = taps[index]
+            down = target is not False and elapsed < (55 if target else 180)
+            if down:
+                point = target or (246, 298 - elapsed * 215 // 180)
+                cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1), struct.pack("<II", *point))
+        cpu.reg_write(UC_ARM_REG_R0, int(down))
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+    def record_label(cpu, _address, _size, _user):
+        pointer = cpu.reg_read(UC_ARM_REG_R1)
+        if pointer:
+            labels.append(bytes(cpu.mem_read(pointer, 38)).split(b"\0", 1)[0])
+
+    def restart(cpu, _access, _address, _size, value, _user):
+        nonlocal reset_requested
+        assert value & 0xffff0004 == 0x05fa0004
+        reset_requested = True
+        cpu.emu_stop()
+
+    if was_enabled:
+        def read_pads(_cpu, _access, address, _size, _value, _user):
+            board.write(address, board.read(PA + 0x0c) & (1 << 14))
+        board.cpu.hook_add(UC_HOOK_MEM_READ, read_pads, begin=PA + 8, end=PA + 8)
+    address = board.symbols["h1::board::Touchscreen::read(h1::board::TouchPoint&)"]
+    board.cpu.hook_add(UC_HOOK_CODE, touch, begin=address, end=address)
+    board.cpu.hook_add(UC_HOOK_CODE, record_label, begin=board.set_label, end=board.set_label)
+    board.cpu.hook_add(UC_HOOK_MEM_WRITE, restart, begin=0xE000ED0C, end=0xE000ED0C)
+    board.boot()
+    assert reset_requested, labels[-20:]
+    assert not board.heating and not board.read(FAN_COMPARE)
+    assert (b"Disable UART?" if was_enabled else b"Enable UART?") in labels
+    return bytes(board.cpu.mem_read(JOURNAL, 4096))
+
+
+def test_boot(board, recovery=False, muted=False, uart=False):
     if recovery:
         board.load_saved_cycle((700 << 8) | 0xfb)
         board.expected_label = b"Resume saved cycle?\0"
@@ -691,9 +923,17 @@ def test_boot(board, recovery=False, muted=False):
         if muted:
             board.load_saved_cycle(0x60)  # Idle with sound off.
         board.expected_label = b"Set temp\0"
+    if uart:
+        def read_pads(_cpu, _access, address, _size, _value, _user):
+            board.write(address, board.read(PA + 0x0c) & (1 << 14))
+        board.cpu.hook_add(UC_HOOK_MEM_READ, read_pads, begin=PA + 8, end=PA + 8)
     board.capture_buzzer_notes()
     board.boot()
     clock = board.read(0xE000E014)
+    pclk_mhz = {119999: 60, 47999: 48, 7999: 8}[clock]
+    for base in (0x40005400, 0x40005800):
+        assert (board.read(base + 4), board.read(base + 0x1c), board.read(base + 0x20)) == (
+            pclk_mhz, 5 * pclk_mhz, pclk_mhz + 1)
     exmc = (0x5011, 0x0e03) if clock == 47999 else (0x1011, 0x0201)
     assert (board.read(0xA0000000), board.read(0xA0000004)) == exmc
     assert board.flushes >= 2 and board.saw_screen_label, "Reset did not reach the expected screen"
@@ -702,6 +942,82 @@ def test_boot(board, recovery=False, muted=False):
     assert board.watchdog_started
     assert board.buzzer_notes == ([] if muted else BOOT_NOTES), board.buzzer_notes
     assert not board.read(BUZZ_TIMER) & 1 and not board.read(PA + 0x0c) & BUZZ_PIN
+    assert (board.read(0x40010004) >> 24) & 7 == (4 if uart else 0)
+    assert board.read(0x40000000) == int(uart)
+
+
+def test_i2c(board, port):
+    base = (0x40005400, 0x40005800)[port]
+    slave = (0x5a, 0x38)[port]
+    bus, buffer = 0x2000e000, 0x2000e100
+    prefix = "h1::board::I2cBus::"
+    board.call("h1::board::initialize()")
+    board.call(prefix + "I2cBus(h1::board::I2cPort)", bus, port)
+    assert board.read(RCU + 0x1c) & (1 << (21 + port))
+    assert (board.read(PB + 4 * port) >> (8 if port else 24)) & 0xff == 0xff
+    assert board.read(base + 4) == 60 and board.read(base + 0x1c) == 300 and board.read(base + 0x20) == 61
+
+    phase = "idle"
+    remaining = 0
+    sent = []
+    stops = []
+    stalled = False
+
+    def write_reg(_cpu, _access, address, _size, value, _user):
+        nonlocal phase
+        if address == base and value & 0x100:
+            assert phase == "idle"
+            phase = "start"
+        elif address == base and value & 0x200:
+            stops.append(remaining)
+            phase = "stopped"
+        elif address == base + 0x10:
+            if phase == "start":
+                phase = "address" if value >> 1 == slave else "nack"
+                assert bool(value & 1) == bool(remaining)
+            else:
+                assert phase == "transfer"
+                sent.append(value)
+
+    def read_reg(_cpu, _access, address, _size, _value, _user):
+        nonlocal phase, remaining
+        if address == base:
+            board.write(base, board.read(base) & ~0x300)  # Self-clearing START/STOP.
+        elif address == base + 0x14:
+            status = {"start": 1, "address": 2, "transfer": 0xc4, "stopped": 0x40, "nack": 0x400}
+            board.write(address, 0 if stalled else status.get(phase, 0))
+        elif address == base + 0x18:
+            if phase == "address":
+                if remaining:
+                    ctl = board.read(base)
+                    assert bool(ctl & 0x400) == (remaining > 1)
+                    assert bool(ctl & 0x800) == (remaining == 2)
+                phase = "transfer"
+            if phase == "stopped" and remaining == 0:
+                phase = "idle"
+            board.write(address, 0 if phase == "idle" else 3)
+        elif address == base + 0x10:
+            assert remaining > 0
+            assert bool(board.read(base) & 0x400) == (remaining > 3)
+            assert (phase == "stopped") == (remaining <= 2)
+            board.write(address, 0xa0 + remaining)
+            remaining -= 1
+
+    board.cpu.hook_add(UC_HOOK_MEM_WRITE, write_reg, begin=base, end=base + 0x20)
+    board.cpu.hook_add(UC_HOOK_MEM_READ, read_reg, begin=base, end=base + 0x20)
+    write = prefix + "write(unsigned char, unsigned char const*, unsigned int)"
+    read = prefix + "read(unsigned char, unsigned char*, unsigned int)"
+    board.cpu.mem_write(buffer, b"abc")
+    assert not board.call(write, bus, slave ^ 1, buffer, 3)  # NACK
+    stalled = True
+    assert not board.call(write, bus, slave, buffer, 3)  # Missing start flag times out.
+    stalled = False
+    assert board.call(write, bus, slave, buffer, 3) and sent == list(b"abc")
+    for count in (1, 2, 3, 4, 5, 6, 7):
+        remaining = count
+        assert board.call(read, bus, slave, buffer, count)
+        assert board.cpu.mem_read(buffer, count) == bytes(range(0xa0 + count, 0xa0, -1))
+        assert stops[-1] == min(2, count)
 
 
 def main():
@@ -710,6 +1026,8 @@ def main():
     parser.add_argument("--nm", default="arm-none-eabi-nm")
     args = parser.parse_args()
     outputs = Board(args.image, args.nm)
+    for port in (0, 1):
+        test_i2c(Board(args.image, args.nm), port)
     test_outputs(outputs)
     test_step_timing(Board(args.image, args.nm))
     test_fan_qualification(Board(args.image, args.nm))
@@ -733,6 +1051,25 @@ def main():
     Board(args.image, args.nm).start_control_scenario(fault="sensor")
     Board(args.image, args.nm).start_control_scenario(fault="over_temperature")
     print("ARM clocks, LCD, STEP, buzzer volume, journal, lid, fan PWM, isolated vent outputs, profile saving and heated touchscreen cycle passed.")
+    test_uart(Board(args.image, args.nm))
+    test_uart(Board(args.image, args.nm, crystal=False))
+    test_uart(Board(args.image, args.nm, pll=False))
+    for recover in (True, False):
+        probe = Board(args.image, args.nm)
+        probe.call("h1::board::initialize()")
+        test_uart_pins(probe, stuck=True, recover=recover)
+    print("UART pin recovery, simultaneous CSV and message history, framing errors and TX recovery passed.")
+    enabled = test_uart_toggle(Board(args.image, args.nm))
+    after_enable = Board(args.image, args.nm)
+    after_enable.cpu.mem_write(JOURNAL, enabled)
+    test_boot(after_enable, uart=True)
+    before_disable = Board(args.image, args.nm)
+    before_disable.cpu.mem_write(JOURNAL, enabled)
+    disabled = test_uart_toggle(before_disable, was_enabled=True)
+    after_disable = Board(args.image, args.nm)
+    after_disable.cpu.mem_write(JOURNAL, disabled)
+    test_boot(after_disable)
+    print("Experimental menu, save and reset on both UART changes, and pin ownership after reboot passed.")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,8 @@ void SysTick_Handler();
 [[noreturn]] void Default_Handler();
 void Timer4_Handler();
 void Timer5_Handler();
+void UartTimer_Handler();
+void UartRxEdge_Handler();
 [[noreturn]] void Reset_Handler();
 }
 
@@ -77,7 +79,11 @@ asm(
     ".word _stack_top, Reset_Handler\n"
     ".rept 13\n.word Default_Handler\n.endr\n"
     ".word SysTick_Handler\n"
-    ".rept 50\n.word Default_Handler\n.endr\n"
+    ".rept 28\n.word Default_Handler\n.endr\n"
+    ".word UartTimer_Handler\n"
+    ".rept 11\n.word Default_Handler\n.endr\n"
+    ".word UartRxEdge_Handler\n"
+    ".rept 9\n.word Default_Handler\n.endr\n"
     ".word Timer4_Handler\n"
     ".rept 3\n.word Default_Handler\n.endr\n"
     ".word Timer5_Handler\n"
@@ -166,6 +172,14 @@ void initialize() {
 
 std::uint32_t coreClockHz() {
     return clockHz;
+}
+
+[[noreturn]] void restart() {
+    constexpr auto aircr = 0xe000ed0c;
+    asm volatile("cpsid i\ndsb" ::: "memory");
+    reg(aircr) = (0x5fau << 16) | (reg(aircr) & (7u << 8)) | (1u << 2);
+    asm volatile("dsb" ::: "memory");
+    for (;;) asm volatile("nop");
 }
 
 bool startWatchdog() {

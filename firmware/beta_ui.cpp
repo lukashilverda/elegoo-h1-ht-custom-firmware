@@ -68,7 +68,7 @@ const char* faultMessage(Notice reason) {
     case Notice::fan: return "F01  No feedback from the fan.";
     case Notice::exhaust: return "V01  Rear exhaust vent failed to reach its position.";
     case Notice::inlet: return "V02  Lower inlet vent failed to reach its position.";
-    case Notice::heatTimeout: return "P01  Heater stayed more than 5 °C below the setpoint for one hour.";
+    case Notice::heatTimeout: return "P01  Heater and chamber stayed below their warm-up bands for one hour.";
     case Notice::thermostat: return "P03  The heater's bimetal thermostat may have opened. Let the dryer cool. Use Manual fan if needed. After cooling, try again at a lower temperature.";
     case Notice::storage: return "S01  Could not save settings or cycle state.";
     case Notice::controller: return "C01  The watchdog did not start. Restart the dryer.";
@@ -109,6 +109,7 @@ void targetTemperature(char (&buffer)[24], unsigned celsius, bool fahrenheit) {
 
 constexpr const char* testNames[]{"Exhaust vent", "Inlet vent", "Fan", "Heater", "Spool drive", "Beeper", "Sensors"};
 constexpr const char* testStatus[]{"Waiting", "Testing", "Passed", "Failed", "Check now", "Skipped"};
+constexpr const char* rotationNames[]{"Off", "Interval", "Continuous"};
 constexpr const char* sleepNames[]{"Off", "1 min", "5 min", "15 min", "30 min"};
 
 void duration(char (&buffer)[24], unsigned seconds) {
@@ -238,6 +239,7 @@ struct ScreenBuilder {
         ui.chamber_ = text(climate, "--", 62, 54, &lv_font_montserrat_24);
         ui.humidity_ = text(climate, "--", 251, 54, &lv_font_montserrat_24);
         const bool active = cycle.cycleExists();
+        if (active) ui.exposure_ = text(climate, "", 14, 93, &lv_font_montserrat_14, muted);
         const auto edit = active ? Action::none : Action::editCustom;
         char value[24];
         if (cycle.settings.humidityTarget()) {
@@ -327,7 +329,9 @@ struct ScreenBuilder {
             ui.manualFan_ = slider(fan, {145, 29, 142, 8}, 0, 100, static_cast<int>(cycle.manualFanDuty()), Action::manualFan);
             ui.fanValue_ = text(fan, "", 302, 22);
         }
-        ui.rotation_ = toggle(74, "Rotating drying", ui.optionsEditable_ ? Action::rotate : Action::none, cycle.settings.rotation);
+        auto* rotationRow = row(74, "Spool rotation", ui.optionsEditable_ ? Action::rotate : Action::none,
+                                rotationNames[static_cast<unsigned>(cycle.settings.rotation)]);
+        ui.rotation_ = lv_obj_get_child(rotationRow, 1);
         ui.lid_ = toggle(148, "Lid open detection", ui.optionsEditable_ ? Action::lid : Action::none, cycle.settings.lidDetection);
         row(222, "Filament", ui.optionsEditable_ ? Action::presets : Action::none,
             profileName(cycle.settings.profile, cycle.settings));
@@ -342,9 +346,18 @@ struct ScreenBuilder {
         row(148, "Screen timeout", Action::display, sleepNames[cycle.settings.displayTimeout]);
         row(222, "Diagnostics", Action::diagnostics, LV_SYMBOL_RIGHT);
         row(296, "Error log", Action::faultLog, LV_SYMBOL_RIGHT);
-        row(370, "Advanced", Action::advanced, LV_SYMBOL_RIGHT);
+        row(370, "Experimental", Action::experimental, LV_SYMBOL_RIGHT);
         row(444, "Factory reset", Action::reset, LV_SYMBOL_RIGHT);
         row(518, "About", Action::about, LV_SYMBOL_RIGHT);
+    }
+
+    void experimental() {
+        backPanel("Experimental");
+        beginList({53, 74, 374, 232});
+        toggle(0, "UART", Action::uartToggle, cycle.settings.uartEnabled);
+        row(74, "UART messages", Action::uartMessages, LV_SYMBOL_RIGHT);
+        row(148, "Maximum drying temperature", Action::temperatureLimit,
+            cycle.settings.highTemperature ? "100 °C" : "85 °C");
     }
 
     void filament() {
@@ -426,7 +439,7 @@ struct ScreenBuilder {
     void customSettings(bool named) {
         backPanel(named ? "Profile settings" : "Custom drying");
         button({365, 12, 100, 44}, "Save", Action::confirm, true);
-        const Filament fallback{{}, cycle.settings.customTemperature, cycle.settings.customMinutes, cycle.settings.customHumidity};
+        const Filament fallback{{}, cycle.settings.customTemperature, cycle.settings.customMinutes, cycle.settings.customHumidity, cycle.settings.customMinimumMinutes};
         const auto& draft = context.draft ? *context.draft : fallback;
         button({14, 65, 222, 43}, "Timed drying", Action::timedMode, draft.humidity == 0);
         button({244, 65, 222, 43}, "Humidity drying", Action::humidityMode, draft.humidity != 0);
@@ -438,6 +451,8 @@ struct ScreenBuilder {
         if (draft.humidity) {
             programField({0, 204, 442, 93}, "Humidity target", 1, 99,
                          Action::setHumidity, ui.customHumidity_, ui.humiditySlider_);
+            programField({0, 306, 442, 93}, "Min. time at temp", 0, 23,
+                         Action::setMinimum, ui.minimumLabel_, ui.minimumSlider_);
         }
         ui.updateCustom(draft, cycle.settings.fahrenheit);
     }
@@ -595,7 +610,7 @@ struct ScreenBuilder {
         backPanel("About");
         panel(root, {14, 67, 452, 237}, card, 12);
         text(root, "ELEGOO H1 HT", 29, 92, &lv_font_montserrat_24);
-        text(root, "SPA001-MB V1.2  /  Beta 0.17", 30, 128, &lv_font_montserrat_14, muted);
+        text(root, "SPA001-MB V1.2  /  Beta 0.18", 30, 128, &lv_font_montserrat_14, muted);
         text(root, "Made by Lukas Hilverda", 30, 161, &lv_font_montserrat_16);
         text(root, "GitHub repository", 30, 208, &lv_font_montserrat_16, accent);
         text(root, "github.com/lukashilverda/\nelegoo-h1-ht-custom-firmware", 30, 235, &lv_font_montserrat_14, muted);
@@ -745,8 +760,10 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     if (destination != Action::none) selectTab(destination);
     chamber_ = humidity_ = thermistor_ = time_ = progress_ = nullptr;
     temperatureSlider_ = timeSlider_ = fanValue_ = rotation_ = lid_ = manualFan_ = homeAction_ = nullptr;
+    exposure_ = minimumSlider_ = minimumLabel_ = nullptr;
     customTemperature_ = customTime_ = customHumidity_ = humiditySlider_ = nameInput_ = volumeLabel_ = nullptr;
     testPrompt_ = testYes_ = testNo_ = chart_ = chartSpan_ = nullptr;
+    uartMessages_ = nullptr;
     chartCount_ = chartInterval_ = 0;
     readingsCached_ = false;
     page_ = page;
@@ -782,10 +799,12 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
         break;
     case Page::finished: {
         const auto completion = cycle.completion();
-        const char* message = completion == Completion::humidity ? "Humidity stayed at or below the goal for five minutes." :
-                              completion == Completion::humidityTimeLimit ? "The maximum drying time was reached." :
+        const char* message = completion == Completion::humidity ? "Minimum time at chamber temperature and 20-minute humidity goal reached." :
+                              completion == Completion::humidityTimeLimit ? "Maximum time reached. Automatic drying criteria were not confirmed." :
                               "The selected drying time has elapsed.";
-        b.modal("Cycle finished", message, "Done");
+        char summary[144];
+        lv_snprintf(summary, sizeof summary, "%s\nAt chamber temperature: %u min.", message, cycle.effectiveSeconds() / 60);
+        b.modal("Cycle finished", summary, "Done");
         break;
     }
     case Page::fault:
@@ -795,6 +814,24 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
         b.modal("Lid open", "Close the lid before starting or resuming a cycle.", "OK");
         break;
     case Page::diagnostics: b.readout(true); break;
+    case Page::experimental: b.experimental(); break;
+    case Page::uartMessages: {
+        b.backPanel("UART messages");
+        auto* messages = panel(screen_, {14, 72, 452, 232}, card, 9);
+        scrollList(messages);
+        uartMessages_ = text(messages, cycle.settings.uartEnabled ? "Waiting for a message" : "UART is off.",
+                             14, 14, &lv_font_montserrat_16, ink, 424);
+        lv_obj_set_style_text_line_space(uartMessages_, 6, 0);
+        break;
+    }
+    case Page::uartRestart: {
+        const bool enabling = !cycle.settings.uartEnabled;
+        b.modal(enabling ? "Enable UART?" : "Disable UART?",
+                cycle.cycleExists() ? "The dryer will restart. You can resume the saved cycle after the restart." :
+                                      "The dryer will restart to apply this setting.",
+                "Restart", "Cancel");
+        break;
+    }
     case Page::chamber: b.readout(false); break;
     case Page::selfTest: b.tests(); break;
     case Page::testUnavailable:
@@ -804,8 +841,8 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     case Page::faultLog: b.errors(); break;
     case Page::sound: b.soundSettings(); break;
     case Page::display: b.sleepSettings(); break;
-    case Page::advanced:
-        b.backPanel("Advanced");
+    case Page::temperatureLimit:
+        b.backPanel("Temperature limit");
         text(screen_, "Maximum drying temperature", 18, 92, &lv_font_montserrat_16);
         text(screen_, cycle.settings.highTemperature ? "100 °C" : "85 °C", 18, 127, &lv_font_montserrat_24, accent);
         if (!cycle.cycleExists()) {
@@ -856,6 +893,15 @@ const char* Ui::profileNameDraft() const {
     return nameInput_ ? lv_textarea_get_text(nameInput_) : "";
 }
 
+void Ui::updateUartMessages(const char* messages) {
+    if (!uartMessages_ || !*messages) return;
+    auto* list = lv_obj_get_parent(uartMessages_);
+    const bool atBottom = lv_obj_get_scroll_bottom(list) <= 0;
+    replace(uartMessages_, messages);
+    lv_obj_update_layout(list);
+    if (atBottom) lv_obj_scroll_to_y(list, lv_obj_get_scroll_y(list) + lv_obj_get_scroll_bottom(list), LV_ANIM_OFF);
+}
+
 void Ui::updateCustom(const Filament& draft, bool fahrenheit) {
     char value[24];
     if (temperatureSlider_) {
@@ -867,6 +913,16 @@ void Ui::updateCustom(const Filament& draft, bool fahrenheit) {
         lv_slider_set_value(timeSlider_, static_cast<int>(draft.minutes / customTimeStepMinutes), LV_ANIM_OFF);
         duration(value, draft.minutes * 60);
         replace(customTime_, value);
+    }
+    if (minimumSlider_) {
+        const int steps = static_cast<int>(draft.minutes / customTimeStepMinutes) - 1;
+        lv_slider_set_range(minimumSlider_, 0, steps ? steps : 1);
+        if (steps) lv_obj_clear_state(minimumSlider_, LV_STATE_DISABLED);
+        else lv_obj_add_state(minimumSlider_, LV_STATE_DISABLED);
+        lv_slider_set_value(minimumSlider_, static_cast<int>(draft.minimumMinutes / customTimeStepMinutes), LV_ANIM_OFF);
+        if (draft.minimumMinutes) duration(value, draft.minimumMinutes * 60);
+        else lv_snprintf(value, sizeof value, "No early stop");
+        replace(minimumLabel_, value);
     }
     if (humiditySlider_) {
         lv_slider_set_value(humiditySlider_, static_cast<int>(draft.humidity), LV_ANIM_OFF);
@@ -926,7 +982,7 @@ void Ui::updateChart(const History& history, bool fahrenheit) {
 }
 
 void Ui::update(const Cycle& cycle, const Readings& values) {
-    updateToggle(rotation_, cycle.settings.rotation);
+    replace(rotation_, rotationNames[static_cast<unsigned>(cycle.settings.rotation)]);
     updateToggle(lid_, cycle.settings.lidDetection);
     if (manualFan_) {
         const auto duty = static_cast<int>(cycle.manualFanDuty());
@@ -983,6 +1039,12 @@ void Ui::update(const Cycle& cycle, const Readings& values) {
         displayedHomeTemperature_ = homeValue;
         displayedFahrenheit_ = fahrenheit;
         readingsCached_ = true;
+    }
+    if (exposure_) {
+        char air[24], climate[64];
+        temperature(air, values.chamberHundredths, fahrenheit, values.chamberValid);
+        lv_snprintf(climate, sizeof climate, "Air %s  |  %u min warm", air, cycle.effectiveSeconds() / 60);
+        replace(exposure_, climate);
     }
     const auto seconds = cycle.seconds();
     if (time_) {

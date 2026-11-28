@@ -2,12 +2,12 @@ CROSS ?= arm-none-eabi-
 HOST_CC ?= cc
 HOST_CXX ?= c++
 BUILD ?= build
-TARGET := $(BUILD)/h1ht-beta-0.17
-PACKAGE ?= $(BUILD)/ELEGOO_H1_HT_Beta_0.17.zip
+TARGET := $(BUILD)/h1ht-beta-0.18
+PACKAGE ?= $(BUILD)/ELEGOO_H1_HT_Beta_0.18.zip
 LVGL_DIR ?= ../lvgl
 NEWLIB_SYSROOT ?=
 REFERENCE := drivers
-APP := app.cpp beta_ui.cpp cold_outputs.cpp cycle.cpp service.cpp fan_warmup.cpp storage.cpp journal_flash.cpp
+APP := app.cpp beta_ui.cpp cold_outputs.cpp cycle.cpp service.cpp fan_warmup.cpp storage.cpp journal_flash.cpp uart.cpp
 HAL := board.cpp i2c.cpp sensors.cpp humidity_sensor.cpp vent_control.cpp heat_control.cpp $(patsubst $(REFERENCE)/%,%,$(wildcard $(REFERENCE)/hal/*.cpp))
 LVGL_C := $(shell cd "$(LVGL_DIR)" 2>/dev/null && find src -name '*.c' | LC_ALL=C sort)
 LV_CONF := -I. -isystem $(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE
@@ -62,7 +62,7 @@ package: $(TARGET).bin
 	python3 package.py "$<" "$(PACKAGE)"
 
 HOST_CYCLE_SOURCES := cycle_test.cpp cycle.cpp service.cpp fan_warmup.cpp storage.cpp \
-                      $(addprefix $(REFERENCE)/,heat_control.cpp humidity_sensor.cpp sensors.cpp)
+                      $(addprefix $(REFERENCE)/,heat_control.cpp humidity_sensor.cpp sensors.cpp vent_control.cpp)
 HOST_CYCLE_HEADERS := cycle.hpp fan_warmup.hpp storage.hpp service.hpp \
                       $(addprefix $(REFERENCE)/,heat_control.hpp humidity_sensor.hpp sensors.hpp vent_control.hpp)
 

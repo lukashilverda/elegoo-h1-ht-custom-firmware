@@ -36,6 +36,13 @@ volatile unsigned fanPulses;
 volatile bool lidOpened;
 volatile std::uint32_t firstFanPulse;
 volatile std::uint32_t lastFanPulse;
+volatile std::uint32_t fanCaptures;
+volatile unsigned fanDuty;
+volatile std::uint32_t heaterOnTicks;
+volatile bool exhaustClosed;
+volatile bool inletClosed;
+volatile VentTarget exhaustDrive;
+volatile VentTarget inletDrive;
 
 std::uint32_t maskInterrupts() {
     std::uint32_t primask;
@@ -70,7 +77,8 @@ void applyOutputs(std::uint32_t now, bool rawLidOpen) {
               faults == 0 && fanWarmup.allowsHeat();
     hal::heater::setEnabled(heating);
     const unsigned duty = manualDuty ? manualDuty : fanWarmup.duty();
-    hal::fan::setDutyPercent(fan ? duty : 0);
+    fanDuty = fan ? duty : 0;
+    hal::fan::setDutyPercent(fanDuty);
     hal::stepper::setRotating(requestedMotor && airflow);
 }
 
@@ -87,8 +95,10 @@ void tickVents(std::uint32_t now, VentTarget request) {
     }
     const auto exhaustRequest = requestedVentMask & 1u ? request : VentTarget::hold;
     const auto inletRequest = requestedVentMask & 2u ? request : VentTarget::hold;
-    const auto exhaustDrive = exhaust.update(exhaustRequest, hal::exhaustVent::feedbackHigh(), now);
-    const auto inletDrive = inlet.update(inletRequest, hal::inletVent::feedbackHigh(), now);
+    exhaustClosed = hal::exhaustVent::feedbackHigh();
+    inletClosed = hal::inletVent::feedbackHigh();
+    exhaustDrive = exhaust.update(exhaustRequest, exhaustClosed, now);
+    inletDrive = inlet.update(inletRequest, inletClosed, now);
     reached = (exhaust.reached() ? 1u : 0u) | (inlet.reached() ? 2u : 0u);
     if (bridgeAvailable) faults = (exhaust.fault() ? 1u : 0u) | (inlet.fault() ? 2u : 0u);
     hal::exhaustVent::drive(direction(exhaustDrive));
@@ -146,6 +156,13 @@ bool takeFanPulse() {
     return pulse;
 }
 
+Telemetry telemetry() {
+    const auto primask = maskInterrupts();
+    const Telemetry result{fanCaptures, fanDuty, {exhaustClosed, inletClosed, faults}, exhaustDrive, inletDrive, heating, heaterOnTicks};
+    restoreInterrupts(primask);
+    return result;
+}
+
 bool takeLidOpen() {
     const auto primask = maskInterrupts();
     const bool rawOpen = hal::lidSensor::levelHigh();
@@ -168,6 +185,14 @@ bool airflowReady() {
     return fanPulses >= requiredFanPulses && fanWarmup.allowsHeat();
 }
 
+bool openAirPath() {
+    const auto primask = maskInterrupts();
+    const bool open = requestedVents == VentTarget::open && reached == 3 &&
+                      !exhaustClosed && !inletClosed && airflowReady() && faults == 0;
+    restoreInterrupts(primask);
+    return open;
+}
+
 bool heaterActive() { return heating; }
 
 unsigned ventsReached() { return reached; }
@@ -186,10 +211,12 @@ unsigned ventFaults() {
 
 void tick(std::uint32_t now) {
     if (!ready) return;
+    if (heating) ++heaterOnTicks;
     const bool fresh = now - refreshedAt < outputLeaseMs;
     const bool rawLidOpen = hal::lidSensor::levelHigh();
     const bool lidInterlock = detectLid && (rawLidOpen || lidOpened);
     const bool pulse = hal::fan::takePulse();
+    if (pulse) ++fanCaptures;
     const bool qualifying = fanPulses < requiredFanPulses;
     const bool expired = now - lastFanPulse >= airflowTimeoutMs ||
                          (qualifying && now - firstFanPulse >= airflowTimeoutMs);

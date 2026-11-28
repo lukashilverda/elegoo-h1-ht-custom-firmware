@@ -1,54 +1,51 @@
-# ELEGOO H1 HT bèta 0.17
+# ELEGOO H1 HT beta 0.17
 
-Voor de **SPA001-MB V1.2 met GD32F303VET6**. Deze versie bouwt voort op bèta 0.16.
+These notes describe the original beta 0.17 release for the SPA001-MB V1.2 board with the GD32F303VET6 MCU. It follows beta 0.16. **Settings → About** identifies this version as **Beta 0.17**. For the current download with UART and continuous spool rotation, see the [beta 0.18 installation instructions](../README.md#install).
 
-## Installatie
+## Drying
 
-Volg de [installatie-instructies](../README.md#install). Onder **Settings → About** verschijnt **Beta 0.17**.
+- Home averages valid heater thermistor (TH) readings over the previous second. During active drying it applies the factory v1.2.5 temperature bands, including the special case exactly 11 °C below target. With a 55 °C target, the display stays at 55 °C while TH fluctuates between 53 and 59 °C. While idle or paused, Home uses the average directly. After the first valid reading, the display changes by at most 1 °C per second. It shows whole degrees in the selected unit and `--` for an invalid reading. [Home screen](screenshots/home-idle.png)
+- On Home, choose **Set time → Humidity drying** to set a relative humidity target and maximum duration. Once the heater reaches its setpoint, humidity must stay at or below target for five uninterrupted minutes. An invalid humidity reading, an open lid or a pause interrupts this window. Warm-up counts toward the maximum runtime.
+- **Set temp** opens the temperature selector. **Apply** updates the target while keeping the rest of the program. **Set time** opens the full scrollable list of drying settings.
+- Under **Filament**, **Built-in presets** and **My profiles** have separate screens. Scroll the two-column list to see each profile's name, temperature and optional humidity target. Tap a card to select it and keep browsing. A checkmark identifies the active profile.
+- **Save current profile** stores the selected temperature, duration and optional humidity target. Enter a name to save and activate it. **Edit** lets you modify or delete any of your eight personal profiles. Returning to Options restores your scroll position.
+- The 30-minute extension control has been removed. Resuming an older saved cycle preserves its recorded remaining time.
+- The default temperature limit is 85 °C. Under **Settings → Experimental → Maximum drying temperature**, a warning precedes the option to raise it to 100 °C. The dryer saves your choice. Restoring the 85 °C limit caps the current setpoint and preserves stored profile values.
 
-## Drogen
+## Display, graph and sound
 
-- [Home](screenshots/home-idle.png) neemt het gemiddelde van de geldige TH-metingen van de afgelopen seconde. Tijdens actief drogen past Home de temperatuurbanden van fabrieksfirmware v1.2.5 toe, inclusief de uitzondering op precies 11 °C onder het doel. Bij een doel van 55 °C blijft de weergave op 55 °C als TH tussen 53 en 59 °C schommelt. In rust en pauze gebruikt Home het gemiddelde rechtstreeks. Na de eerste geldige waarde verandert de temperatuur met maximaal 1 °C per seconde. Home toont hele graden in de gekozen eenheid en `--` bij een ongeldige meting.
-- Tik op **Set time** op Home en kies **Humidity drying** om de doelwaarde in %RH en de maximale duur in te stellen. Nadat de heater zijn ingestelde temperatuur heeft bereikt, moet de vochtigheid vijf aaneengesloten minuten op of onder het doel blijven. Een ongeldige vochtmeting, open deksel of pauze onderbreekt die meting. De maximale duur telt opwarming mee.
-- **Set temp** op Home opent een snelle temperatuurkeuze. Tik op **Apply** om de gewenste temperatuur toe te passen en de andere instellingen van het droogprogramma mee te nemen. Via **Set time** open je alle drooginstellingen in een scrollbare lijst.
-- Onder **Filament** staan **Built-in presets** en **My profiles** op aparte schermen met twee kaarten naast elkaar en verticaal scrollen. De kaart toont naam, temperatuur en bij vochtgestuurd drogen ook het doelpercentage. Tik op een kaart om die actief te maken en verder te kunnen bladeren. Alleen een vinkje markeert het actieve profiel.
-- **Save current profile** onderaan bewaart de actieve temperatuur, duur en het eventuele vochtdoel. Je vult alleen een naam in. Het nieuwe profiel wordt meteen actief. Via **Edit** kun je een van de maximaal acht eigen profielen aanpassen of verwijderen. Bij terugkeer naar Options blijft de scrollpositie behouden.
-- De bediening voor 30 minuten extra is verwijderd. Een eerder opgeslagen cyclus behoudt bij hervatten de resterende tijd uit het herstelrecord.
-- De instelgrens is standaard 85 °C. **Settings → Advanced** laat je na een waarschuwing de grens verhogen naar 100 °C. De keuze wordt opgeslagen. Bij het terugzetten naar 85 °C begrenst de firmware de actieve doeltemperatuur en blijven de waarden van opgeslagen profielen bewaard.
+- **Settings → Screen timeout** offers Off, 1, 5, 15 or 30 minutes. The first tap wakes the backlight. A fault keeps the screen awake while its message or log is open.
+- **Drying graph** in the chamber view and Diagnostics shows chamber temperature, heater temperature and RH for the current or previous session. It samples every 30 seconds initially and increases the interval for longer sessions. History is held in RAM.
+- **Settings → Beeper** saves the volume and preferences for boot, start, stop or completion, and faults. Boot plays two short beeps. The fault signal plays twice. The manual beeper test plays three rising tones and uses 50% volume when normal volume is set to zero.
 
-## Scherm, grafiek en geluid
+## Diagnostics and faults
 
-- **Settings → Screen timeout** biedt Uit, 1, 5, 15 of 30 minuten. Een eerste tik wekt de achtergrondverlichting. Bij een fout blijft het scherm aan zolang de foutmelding of het bijbehorende logboek openstaat.
-- **Drying graph** in het kamerscherm en Diagnostics toont kamertemperatuur, heatertemperatuur en luchtvochtigheid van de huidige of vorige sessie. De grafiek bemonstert bij aanvang elke 30 seconden en vergroot de interval bij langere sessies. De meetgeschiedenis staat in werkgeheugen.
-- **Settings → Beeper** bewaart het volume en de voorkeuren voor opstarten, starten, stoppen of voltooien en fouten. Bij het opstarten klinken twee korte piepjes. Het foutsignaal speelt twee keer. De piepertest laat drie korte tonen horen die steeds hoger klinken. Als het volume op 0% staat, gebruikt die expliciet gestarte test 50%.
+Diagnostics and the detail view opened from the top Home tile update temperatures every 500 ms to one decimal place. Choose **Full self-test** for all components or **Component tests** to test one. Both vents open and close with position feedback. The fan test checks feedback pulses. The spool drive and beeper tests ask for user confirmation. The sensor test checks for valid temperature and humidity readings.
 
-## Diagnose en fouten
+Diagnostics accept an open lid. The supervised heater test requires fan feedback, valid sensor readings and a starting temperature of 40 °C or below. It looks for a rise of at least 3 °C within 15 seconds. Heating stops on success, at 50 °C or at the 15-second limit.
 
-- Diagnostics en de detailweergave vanaf de bovenste tegel van Home verversen de temperaturen elke 500 ms en tonen één decimaal. **Full self-test** doorloopt de onderdelen. Onder **Component tests** kun je afzonderlijk testen. Beide kleppen worden geopend en gesloten met positieterugmelding. De fan wordt gecontroleerd via zijn pulsfeedback. De heater moet onder bewaking binnen 15 seconden minstens 3 °C opwarmen. De spooldrive en beeper vragen om bevestiging tijdens de test. De sensortest controleert op geldige temperatuur- en vochtmetingen. De diagnosetests accepteren een open deksel. De heettest vereist fanfeedback, geldige metingen en een starttemperatuur van maximaal 40 °C. Zij schakelt uit bij 50 °C, bij het behalen van de opwarmtest of na maximaal 15 seconden verwarmen.
-- **P01** controleert of de heatersensor binnen één uur minstens de ingestelde temperatuur min 5 °C heeft bereikt.
-- **P03** meldt een mogelijke onderbreking door de bimetaalthermostaat wanneer een eerder opgewarmde heater duidelijk afkoelt en tijdens ongeveer twee minuten aantoonbare aansturing zonder merkbaar temperatuurherstel blijft. De sessie stopt met verwarmen. Laat de droger afkoelen, desgewenst met **Manual fan**, en probeer later opnieuw met een lagere temperatuur.
-- **Settings → Error log** bewaart de laatste 30 fouten met de gemeten heatertemperatuur, indien beschikbaar. Foutmeldingen bieden een directe knop naar het logboek. De interne flash bewaart het logboek en de instellingen bij gewoon uit- en inschakelen.
+- **P01** checks whether the heater sensor has reached at least the setpoint minus 5 °C within one hour.
+- **P03** flags a possible bimetal thermostat interruption if a previously warm heater cools substantially and fails to recover during roughly two minutes of confirmed heater output. The session stops heating. Let the dryer cool, using **Manual fan** if desired, and try again later at a lower temperature.
+- **Settings → Error log** stores the last 30 faults and the heater temperature at each fault when available. Fault messages link directly to the log. Flash retains the log and settings across ordinary power cycles.
 
-**Settings → About** vermeldt Lukas Hilverda en toont een QR-code voor het [GitHub-project](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware).
+**Settings → About** credits Lukas Hilverda and includes a QR code for the project. [GitHub repository](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware) · [Beta 0.17 screenshots](screenshots/)
 
-[GitHub-screenshots van bèta 0.17](screenshots/)
+## Build and verification
 
-## Bouwen en controleren
+For the original beta 0.17 source, run the following from `firmware/` with the matching dependencies. [Build requirements](../README.md#build-from-source)
 
-Zie [Build from source](../README.md#build-from-source) voor de benodigdheden en buildstappen. De opdrachten hieronder worden uitgevoerd vanuit de map `firmware/`.
+| Command | Coverage |
+| --- | --- |
+| `make package` | Device firmware and microSD update, ARM GCC 14.2.1 |
+| `make test` | Cycle control and flash recovery, host GCC 15.2.0 |
+| `make preview` | LVGL rendering and touchscreen controls |
+| `python3 hardware_test.py build/h1ht-beta-0.17.bin` | ARM register model and firmware interaction, Unicorn 2.1.4 |
 
-- Firmware en microSD-pakket met ARM GCC 14.2.1 via make package.
-- Regelgedrag en flashherstel op de host met GCC 15.2.0 via make test.
-- LVGL-rendering en touchscreenbediening via make preview.
-- Registermodel en firmwarebediening via python3 hardware_test.py build/h1ht-beta-0.17.bin met Unicorn 2.1.4.
+Host, preview and ARM register tests passed. Home tests cover v1.2.5 band boundaries, averaging, rate limiting, pause, sensor loss and recovery, and Fahrenheit display. The application was 221,352 bytes and the padded update file was 262,692 bytes. Peak LVGL heap use in the screen tests was 8,499 bytes.
 
-Voor deze build zijn `make test`, `make preview` en de ARM-registertests geslaagd. De tests van Home dekken de v1.2.5-bandgrenzen, het gemiddelde, de tijdbegrenzing, pauze, sensoruitval met herstel en °F.
+| Original beta 0.17 file | SHA-256 |
+| --- | --- |
+| Update ZIP | `e747a3622d091d60608cb4e70aabe676375e92cdff3b3d81d5584c230c6b370d` |
+| `ELEGOO_DryerBox.bin` (the ZIP's only entry) | `c2c0f4f9e3dbf1a9629993a8d752e607de27644bb18ce08832e95da7e6928174` |
 
-Applicatie 221352 bytes. Verpakte BIN 262692 bytes. Maximale LVGL-heap in de schermtests 8499 bytes.
-
-Het updatepakket bevat uitsluitend `ELEGOO_DryerBox.bin`. De SHA-256-hashes van deze build zijn hieronder vermeld.
-
-- SHA-256 ZIP `e747a3622d091d60608cb4e70aabe676375e92cdff3b3d81d5584c230c6b370d`
-- SHA-256 verpakte BIN `c2c0f4f9e3dbf1a9629993a8d752e607de27644bb18ce08832e95da7e6928174`
-
-De bediening en elektrische en thermische respons op een fysiek apparaat blijven praktijkverificatie. Dat geldt ook voor het hoorbare volume, de mechanische kleppen, de thermostaatdetectie en drogen boven 85 °C.
+Electrical, thermal and mechanical behavior still requires physical testing, including audible volume, vent operation, thermostat detection and drying above 85 °C.

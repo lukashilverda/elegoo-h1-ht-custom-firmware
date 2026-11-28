@@ -30,6 +30,7 @@ VentTarget VentDrive::update(VentTarget request, bool closedFeedback, std::uint3
             if (elapsed < 300) break;
             if (closedFeedback == (target_ == VentTarget::closed)) {
                 state_ = State::reached;
+                since_ = now;
             } else if (attempts_ == 4) {
                 state_ = State::fault;
             } else {
@@ -44,6 +45,9 @@ VentTarget VentDrive::update(VentTarget request, bool closedFeedback, std::uint3
             }
             break;
         case State::reached:
+            if (closedFeedback == (target_ == VentTarget::closed)) since_ = now;
+            else if (elapsed >= 1000) state_ = State::fault;
+            break;
         case State::stopped:
         case State::fault:
             break;

@@ -8,6 +8,7 @@
 #include "hal/touchscreen.h"
 #include "humidity_sensor.hpp"
 #include "storage.hpp"
+#include "uart.hpp"
 
 #include <cstring>
 
@@ -119,7 +120,7 @@ public:
                 (reading_.thermistorValid && thermistorTenths_ > ceiling) ||
                 (reading_.chamberValid && chamberTenths_ > ceiling), thermistorTenths_,
                 reading_.chamberValid && chamberFailures_ == 0 && now - chamberAt_ < 2000 ?
-                reading_.humidityTenths : -1};
+                reading_.humidityTenths : -1, chamberTenths_, hardware::openAirPath()};
     }
 
     std::uint32_t heatBudget(std::uint32_t now, bool diagnostic) const {
@@ -205,8 +206,8 @@ Melody melodyFor(Sound sound) {
 
 class Application {
 public:
-    Application(Journal& journal, Sensors& sensors, bool watchdogReady) :
-        journal_(journal), sensors_(sensors), cycle_(journal.load()), faults_(journal.faults()), watchdogReady_(watchdogReady) {
+    Application(Journal& journal, const SavedCycle& saved, Sensors& sensors, bool watchdogReady) :
+        journal_(journal), sensors_(sensors), cycle_(saved), faults_(journal.faults()), watchdogReady_(watchdogReady) {
         go(Page::boot);
     }
 
@@ -294,6 +295,13 @@ public:
 
         updateSound(board::milliseconds());
         ui_.update(cycle_, sensors_.values());
+        if (cycle_.settings.uartEnabled) {
+            const auto& reading = sensors_.values();
+            uart::update(now, {reading.chamberHundredths, reading.thermistorHundredths, inputs.humidityTenths,
+                               reading.chamberValid, reading.thermistorValid, inputs.lidOpen, hardware::telemetry(),
+                               cycle_.settings.targetCelsius(), cycle_.effectiveSeconds(), cycle_.phase()});
+            if (uart::takeMessagesChanged() && page_ == Page::uartMessages) showUartMessages();
+        }
         if (page_ == Page::selfTest) ui_.updateTest(test_);
         if (page_ == Page::graph) ui_.updateChart(selectedHistory(), cycle_.settings.fahrenheit);
         const bool keepAwake = page_ == Page::boot || test_.active() || faultPage(page_) ||
@@ -342,6 +350,21 @@ private:
         ui_.show(page_, cycle_, {&draft_, &faults_, &test_, &selectedHistory(), previousGraph_,
                                  editProfile_ < savedProfileCount && cycle_.settings.filaments[editProfile_].exists(),
                                  logOffset_, namedProfiles_});
+        if (page_ == Page::uartMessages) showUartMessages();
+    }
+
+    void showUartMessages() {
+        char messages[uart::historyCapacity * (uart::messageCapacity + 1) + 1];
+        auto* end = messages;
+        for (unsigned i = 0; i < uart::messageCount(); ++i) {
+            if (i) *end++ = '\n';
+            const auto* message = uart::message(i);
+            const auto length = std::strlen(message);
+            std::memcpy(end, message, length);
+            end += length;
+        }
+        *end = '\0';
+        ui_.updateUartMessages(messages);
     }
 
     void alert(Page alertPage, Page returnPage) {
@@ -399,6 +422,17 @@ private:
         // Internal flash operations can stall instruction fetch and interrupts.
         hardware::inhibitHeat();
         return journal_.save(cycle_.snapshot(), faults_);
+    }
+
+    void saveAndRestart(const SavedCycle& saved, const FaultHistory& faults, Page returnPage) {
+        hardware::inhibitHeat();
+        if (!journal_.save(saved, faults)) {
+            alert(Page::storageError, returnPage);
+            return;
+        }
+        hardware::emergencyOff();
+        silence();
+        board::restart();
     }
 
     void start(std::uint32_t now, const Inputs& inputs) {
@@ -473,9 +507,19 @@ private:
                 cycle_.settings.setHighTemperature(true);
                 checkpoint_ = true;
             }
-            go(Page::advanced);
+            go(Page::temperatureLimit);
             break;
+        case Page::uartRestart: {
+            auto saved = cycle_.snapshot();
+            saved.settings.uartEnabled = !saved.settings.uartEnabled;
+            saveAndRestart(saved, faults_, Page::experimental);
+            break;
+        }
         case Page::reset:
+            if (cycle_.settings.uartEnabled) {
+                saveAndRestart({}, {}, Page::settings);
+                break;
+            }
             cycle_.restoreDefaults();
             faults_ = {};
             currentHistory_.clear();
@@ -521,7 +565,10 @@ private:
         case Page::profileLimit: go(Page::presets); break;
         case Page::profileProgram:
         case Page::deleteProfile: go(Page::profileName); break;
-        case Page::unlock: go(Page::advanced); break;
+        case Page::unlock: go(Page::temperatureLimit); break;
+        case Page::temperatureLimit:
+        case Page::uartMessages:
+        case Page::uartRestart: go(Page::experimental); break;
         case Page::graph: go(graphReturn_); break;
         case Page::faultLog: go(logReturn_); break;
         case Page::selfTest:
@@ -529,7 +576,7 @@ private:
             go(Page::diagnostics);
             break;
         case Page::sound:
-        case Page::advanced:
+        case Page::experimental:
         case Page::display:
         case Page::about:
         case Page::reset:
@@ -542,7 +589,7 @@ private:
 
     Filament selectedProgram() const {
         return {{}, cycle_.settings.targetCelsius(), cycle_.settings.durationSeconds() / 60,
-                cycle_.settings.humidityTarget()};
+                cycle_.settings.humidityTarget(), cycle_.settings.minimumMinutes()};
     }
 
     void restrictDraft() {
@@ -553,8 +600,8 @@ private:
     void applyCustom() {
         const auto selected = selectedProgram();
         if (selected.temperature != draft_.temperature || selected.minutes != draft_.minutes ||
-            selected.humidity != draft_.humidity) {
-            cycle_.selectCustom(draft_.temperature, draft_.minutes, draft_.humidity);
+            selected.humidity != draft_.humidity || selected.minimumMinutes != draft_.minimumMinutes) {
+            cycle_.selectCustom(draft_.temperature, draft_.minutes, draft_.humidity, draft_.minimumMinutes);
             checkpoint_ = true;
         }
         go(customReturn_);
@@ -694,6 +741,11 @@ private:
             break;
         case Action::setTime:
             draft_.minutes = ui_.sliderValue() * customTimeStepMinutes;
+            if (draft_.minimumMinutes >= draft_.minutes) draft_.minimumMinutes = 0;
+            ui_.updateCustom(draft_, cycle_.settings.fahrenheit);
+            break;
+        case Action::setMinimum:
+            draft_.minimumMinutes = ui_.sliderValue() * customTimeStepMinutes;
             ui_.updateCustom(draft_, cycle_.settings.fahrenheit);
             break;
         case Action::setHumidity:
@@ -705,6 +757,7 @@ private:
             const auto humidity = action == Action::timedMode ? 0u : humidityDraft_;
             if (humidity != draft_.humidity) {
                 draft_.humidity = humidity;
+                if (!humidity) draft_.minimumMinutes = 0;
                 go(page_);
             }
             break;
@@ -728,7 +781,8 @@ private:
             go(Page::settings);
             break;
         case Action::rotate:
-            cycle_.settings.rotation = !cycle_.settings.rotation;
+            if (cycle_.cycleExists()) break;
+            cycle_.settings.nextRotation();
             checkpoint_ = true;
             break;
         case Action::lid:
@@ -759,12 +813,15 @@ private:
             settingsChangedAt_ = now;
             deferredSave_ = true;
             break;
-        case Action::advanced: go(Page::advanced); break;
+        case Action::experimental: go(Page::experimental); break;
+        case Action::temperatureLimit: go(Page::temperatureLimit); break;
+        case Action::uartToggle: go(Page::uartRestart); break;
+        case Action::uartMessages: go(Page::uartMessages); break;
         case Action::changeLimit:
             if (!cycle_.cycleExists() && cycle_.settings.highTemperature) {
                 cycle_.settings.setHighTemperature(false);
                 checkpoint_ = true;
-                go(Page::advanced);
+                go(Page::temperatureLimit);
             } else if (!cycle_.cycleExists()) {
                 go(Page::unlock);
             }
@@ -869,19 +926,23 @@ extern "C" void runFirmware() {
     using namespace h1;
     using namespace h1::cold;
 
+    Journal journal;
+    const auto saved = journal.load();
+    const bool startUart = saved.settings.uartEnabled;
+    if (startUart) uart::preparePins();
     hardware::initialize();
     hal::buzzer::initialize();
     board::initializeDisplay();
-    board::I2cBus touchBus(6, 7);
+    board::I2cBus touchBus(board::I2cPort::touch);
     board::Touchscreen touchscreen(touchBus);
-    board::I2cBus chamberBus(10, 11);
+    board::I2cBus chamberBus(board::I2cPort::chamber);
     HumiditySensor chamber(chamberBus, board::milliseconds());
-    Journal journal;
     Sensors sensors(chamber);
 
     initializeLvgl(touchscreen);
     const bool watchdogReady = board::startWatchdog();
-    Application app(journal, sensors, watchdogReady);
+    if (startUart) uart::initialize();
+    Application app(journal, saved, sensors, watchdogReady);
     for (;;) {
         app.update();
         lv_timer_handler();

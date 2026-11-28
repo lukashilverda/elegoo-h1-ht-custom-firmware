@@ -7,19 +7,21 @@ namespace h1::cold {
 
 enum class Page {
     boot, home, options, settings, presets, start, units, about, reset, stop,
-    finished, fault, lid, diagnostics, chamber, recovery, waitForSensors, storageError, controlUnavailable, tooHot, custom, advanced,
-    unlock, sound, display, faultLog, selfTest, testUnavailable, graph, profileName, profileProgram, deleteProfile, temperature, profileLimit
+    finished, fault, lid, diagnostics, chamber, recovery, waitForSensors, storageError, controlUnavailable, tooHot, custom, experimental,
+    unlock, sound, display, faultLog, selfTest, testUnavailable, graph, profileName, profileProgram, deleteProfile, temperature, profileLimit,
+    temperatureLimit, uartMessages, uartRestart,
 };
 
 enum class Action : unsigned {
     none, home, options, settings, presets, back,
     start, pause, resume, stop, confirm, units, celsius, fahrenheit,
     rotate, lid, sound, about, reset, diagnostics, chamber, editCustom, editTemperature,
-    setTemperature, setTime, manualFan, advanced, changeLimit, display, displayTimeout,
+    setTemperature, setTime, manualFan, experimental, changeLimit, display, displayTimeout,
     soundBoot, soundStart, soundStop, soundError, volume, faultLog, nextLog, previousLog, coolFan, allTests, testPassed, testFailed,
     graph, previousGraph, saveCurrentProfile, continueProfile, deleteProfile, timedMode, humidityMode, setHumidity,
     builtInProfiles, myProfiles,
-    presetBase = 64, profileEditBase = 96, testBase = 112
+    presetBase = 64, profileEditBase = 96, testBase = 112,
+    uartToggle = 128, uartMessages, temperatureLimit, setMinimum
 };
 
 struct Readings {
@@ -51,6 +53,7 @@ public:
     void updateCustom(const Filament& draft, bool fahrenheit);
     void updateTest(const SelfTest& test);
     void updateChart(const History& history, bool fahrenheit);
+    void updateUartMessages(const char* messages);
     const char* profileNameDraft() const;
     void updateVolume(unsigned volume);
     Action takeAction();
@@ -101,6 +104,9 @@ private:
     std::uint32_t readoutAt_ = 0;
     lv_obj_t* nameInput_ = nullptr;
     lv_obj_t* humiditySlider_ = nullptr;
+    lv_obj_t* minimumSlider_ = nullptr;
+    lv_obj_t* minimumLabel_ = nullptr;
+    lv_obj_t* exposure_ = nullptr;
     lv_obj_t* customHumidity_ = nullptr;
     lv_obj_t* volumeLabel_ = nullptr;
     lv_obj_t* testRows_[SelfTest::count]{};
@@ -114,6 +120,7 @@ private:
     unsigned chartInterval_ = 0;
     lv_obj_t* customTemperature_ = nullptr;
     lv_obj_t* customTime_ = nullptr;
+    lv_obj_t* uartMessages_ = nullptr;
 };
 
 }  // namespace h1::cold

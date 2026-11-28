@@ -30,6 +30,7 @@ inline bool pinRead(std::uint32_t port, unsigned pin) {
 }
 
 void initialize();
+[[noreturn]] void restart();
 std::uint32_t coreClockHz();
 bool startWatchdog();
 void feedWatchdog();

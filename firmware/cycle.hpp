@@ -40,25 +40,31 @@ struct Filament {
     unsigned temperature = customTemperatureDefault;
     unsigned minutes = customTimeDefaultMinutes;
     unsigned humidity = 0;
+    unsigned minimumMinutes = 0;
 
     bool exists() const { return name[0] != 0; }
     bool valid() const;
 };
 
+enum class Rotation { off, interval, continuous };
+
 struct Settings {
     unsigned profile = 0;
     bool fahrenheit = false;
-    bool rotation = true;
+    Rotation rotation = Rotation::interval;
+    void nextRotation();
     bool lidDetection = true;
     unsigned soundMask = allSounds;
     unsigned customTemperature = customTemperatureDefault;
     unsigned customMinutes = customTimeDefaultMinutes;
 
     unsigned customHumidity = 0;
+    unsigned customMinimumMinutes = 0;
     unsigned volume = 100;
     unsigned displayTimeout = 0;
     bool highTemperature = false;
     std::array<Filament, savedProfileCount> filaments{};
+    bool uartEnabled = false;
 
     bool custom() const { return profile == customProfile; }
     bool named() const { return profile >= firstSavedProfile; }
@@ -67,6 +73,7 @@ struct Settings {
     unsigned targetCelsius() const;
     unsigned durationSeconds() const;
     unsigned humidityTarget() const;
+    unsigned minimumMinutes() const;
     bool customValid() const;
     bool valid() const;
     void setHighTemperature(bool enabled);
@@ -77,6 +84,7 @@ struct SavedCycle {
     Settings settings{};
     unsigned seconds = 0;
     unsigned totalSeconds = 0;
+    unsigned effectiveSeconds = 0;
 };
 
 struct Inputs {
@@ -89,6 +97,8 @@ struct Inputs {
     bool overTemperature = false;
     int thermistorTenths = 0;
     int humidityTenths = -1;
+    int chamberTenths = 0;
+    bool openAirPath = false;
 };
 
 enum class Phase { idle, warmStart, drying, paused, recovery, finished };
@@ -118,9 +128,10 @@ public:
     void setManualFan(unsigned percent, bool lidOpen);
     void selectProfile(unsigned profile);
     bool saveProfile(unsigned slot, const Filament& filament);
-    void selectCustom(unsigned temperature, unsigned minutes, unsigned humidity = 0);
+    void selectCustom(unsigned temperature, unsigned minutes, unsigned humidity = 0, unsigned minimumMinutes = 0);
     void thermostatFault(std::uint32_t now);
     unsigned totalSeconds() const { return totalSeconds_; }
+    unsigned effectiveSeconds() const { return effectiveMs_ / 1000; }
     Completion completion() const { return completion_; }
 
     Settings settings{};
@@ -147,15 +158,17 @@ private:
     unsigned remainingMs_ = 0;
     unsigned totalSeconds_ = 0;
     Completion completion_ = Completion::time;
-    bool heaterAtGoal_ = false;
-    bool humidityStable_ = false;
-    std::uint32_t humiditySince_ = 0;
+    void trackExposure(unsigned elapsed, const Inputs& inputs, int target);
+    unsigned effectiveMs_ = 0;
+    unsigned stableChamberMs_ = 0;
+    unsigned stableHumidityMs_ = 0;
+    bool previousChamberOk_ = false;
+    bool previousHumidityOk_ = false;
     std::uint32_t lastTick_ = 0;
     std::uint32_t fanFeedbackAt_ = 0;
     std::uint32_t rotationAt_ = 0;
     std::uint32_t pausedAt_ = 0;
     std::uint32_t heatStartedAt_ = 0;
-    bool reachedTarget_ = false;
     bool timingWarmThermistor_ = false;
     std::uint32_t warmThermistorAt_ = 0;
     bool sawFanPulse_ = false;
