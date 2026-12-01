@@ -9,7 +9,7 @@ enum class Page {
     boot, home, options, settings, presets, start, units, about, reset, stop,
     finished, fault, lid, diagnostics, chamber, recovery, waitForSensors, storageError, controlUnavailable, tooHot, custom, experimental,
     unlock, sound, display, faultLog, selfTest, testUnavailable, graph, profileName, profileProgram, deleteProfile, temperature, profileLimit,
-    temperatureLimit, uartMessages, uartRestart,
+    temperatureLimit, uartMessages, uartRestart, powerOnSettings, powerOnWait, spoolRotation, fanControl,
 };
 
 enum class Action : unsigned {
@@ -18,10 +18,12 @@ enum class Action : unsigned {
     rotate, lid, sound, about, reset, diagnostics, chamber, editCustom, editTemperature,
     setTemperature, setTime, manualFan, experimental, changeLimit, display, displayTimeout,
     soundBoot, soundStart, soundStop, soundError, volume, faultLog, nextLog, previousLog, coolFan, allTests, testPassed, testFailed,
-    graph, previousGraph, saveCurrentProfile, continueProfile, deleteProfile, timedMode, humidityMode, setHumidity,
+    graph, saveCurrentProfile, continueProfile, deleteProfile, timedMode, humidityMode, setHumidity,
     builtInProfiles, myProfiles,
     presetBase = 64, profileEditBase = 96, testBase = 112,
-    uartToggle = 128, uartMessages, temperatureLimit, setMinimum
+    uartToggle = 128, uartMessages, temperatureLimit, setHumidityHold,
+    powerOnSettings, powerOnOff, powerOnLast, choosePowerOnProfile, filamentReminder,
+    rotationOff, rotationInterval, rotationContinuous, rotationSpeed, rotationRuns, fanControl
 };
 
 struct Readings {
@@ -40,10 +42,11 @@ struct UiContext {
     const FaultHistory* faults = nullptr;
     const SelfTest* test = nullptr;
     const History* history = nullptr;
-    bool previousGraph = false;
     bool editingProfile = false;
     unsigned logOffset = 0;
     bool namedProfiles = false;
+    bool choosingPowerOn = false;
+    bool deletingPowerOnProfile = false;
 };
 
 class Ui {
@@ -55,7 +58,9 @@ public:
     void updateChart(const History& history, bool fahrenheit);
     void updateUartMessages(const char* messages);
     const char* profileNameDraft() const;
+    void showMissingProfileName();
     void updateVolume(unsigned volume);
+    void updatePowerOnCountdown(unsigned seconds);
     Action takeAction();
     unsigned sliderValue() const { return sliderValue_; }
 
@@ -77,7 +82,7 @@ private:
     unsigned homeProfile_ = 0;
     unsigned homeTarget_ = 0;
     bool optionsEditable_ = false;
-    bool optionsFanAvailable_ = false;
+    bool optionsRunning_ = false;
     bool readingsCached_ = false;
     Readings displayed_{};
     HomeTemperature homeTemperature_;
@@ -92,8 +97,9 @@ private:
     lv_obj_t* fanValue_ = nullptr;
     lv_obj_t* temperatureSlider_ = nullptr;
     lv_obj_t* timeSlider_ = nullptr;
-    lv_obj_t* rotation_ = nullptr;
+    lv_obj_t* rotationValue_ = nullptr;
     lv_obj_t* lid_ = nullptr;
+    lv_obj_t* filamentReminder_ = nullptr;
     lv_obj_t* manualFan_ = nullptr;
     Page page_ = Page::boot;
     lv_obj_t* list_ = nullptr;
@@ -103,10 +109,10 @@ private:
     bool namedProfiles_ = false;
     std::uint32_t readoutAt_ = 0;
     lv_obj_t* nameInput_ = nullptr;
+    lv_obj_t* nameSummary_ = nullptr;
     lv_obj_t* humiditySlider_ = nullptr;
-    lv_obj_t* minimumSlider_ = nullptr;
-    lv_obj_t* minimumLabel_ = nullptr;
-    lv_obj_t* exposure_ = nullptr;
+    lv_obj_t* humidityHoldSlider_ = nullptr;
+    lv_obj_t* humidityHoldLabel_ = nullptr;
     lv_obj_t* customHumidity_ = nullptr;
     lv_obj_t* volumeLabel_ = nullptr;
     lv_obj_t* testRows_[SelfTest::count]{};
@@ -121,6 +127,9 @@ private:
     lv_obj_t* customTemperature_ = nullptr;
     lv_obj_t* customTime_ = nullptr;
     lv_obj_t* uartMessages_ = nullptr;
+    lv_obj_t* powerOnMessage_ = nullptr;
+    const char* powerOnProgram_ = nullptr;
+    unsigned powerOnSeconds_ = 0;
 };
 
 }  // namespace h1::cold

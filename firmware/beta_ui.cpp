@@ -19,13 +19,14 @@ constexpr char repositoryUrl[] = "https://github.com/lukashilverda/elegoo-h1-ht-
 
 struct Rect { int x, y, width, height; };
 
-struct Destination { const char* icon; const char* title; Action action; };
+struct Destination { const char* icon; Action action; };
 constexpr Destination tabs[]{
-    {LV_SYMBOL_HOME, "Home", Action::home},
-    {LV_SYMBOL_LIST, "Options", Action::options},
-    {LV_SYMBOL_SETTINGS, "Settings", Action::settings},
+    {LV_SYMBOL_HOME, Action::home},
+    {LV_SYMBOL_LIST, Action::options},
+    {LV_SYMBOL_SETTINGS, Action::settings},
 };
-constexpr unsigned railWidth = 86;
+constexpr unsigned railWidth = 74;
+constexpr unsigned mainWidth = 394;
 
 Action navigationFor(Page page) {
     switch (page) {
@@ -169,13 +170,10 @@ struct ScreenBuilder {
         auto* bar = panel(root, {0, 0, railWidth, 320}, rail);
         for (unsigned i = 0; i < 3; ++i) {
             const auto& link = tabs[i];
-            auto* tab = panel(bar, {9, 23 + static_cast<int>(i) * 98, 68, 76}, rail, 8);
+            auto* tab = panel(bar, {7, 23 + static_cast<int>(i) * 98, 60, 76}, rail, 8);
             ui.tabs_[i] = tab;
             bind(tab, link.action);
-            lv_obj_align(text(tab, link.icon, 0, 0, &lv_font_montserrat_24, muted),
-                         LV_ALIGN_TOP_MID, 0, 12);
-            lv_obj_align(text(tab, link.title, 0, 0, &lv_font_montserrat_14, muted),
-                         LV_ALIGN_BOTTOM_MID, 0, -10);
+            lv_obj_center(text(tab, link.icon, 0, 0, &lv_font_montserrat_24, muted));
         }
     }
 
@@ -239,7 +237,6 @@ struct ScreenBuilder {
         ui.chamber_ = text(climate, "--", 62, 54, &lv_font_montserrat_24);
         ui.humidity_ = text(climate, "--", 251, 54, &lv_font_montserrat_24);
         const bool active = cycle.cycleExists();
-        if (active) ui.exposure_ = text(climate, "", 14, 93, &lv_font_montserrat_14, muted);
         const auto edit = active ? Action::none : Action::editCustom;
         char value[24];
         if (cycle.settings.humidityTarget()) {
@@ -271,8 +268,8 @@ struct ScreenBuilder {
         }
     }
 
-    lv_obj_t* row(int y, const char* name, Action action, const char* value = nullptr) {
-        auto* item = panel(root, {2, y, 366, 65}, card, 12);
+    lv_obj_t* row(int y, const char* name, Action action, const char* value = nullptr, int height = 65) {
+        auto* item = panel(root, {2, y, 366, height}, card, 12);
         if (action != Action::none) bind(item, action);
         lv_obj_align(text(item, name, 0, 0), LV_ALIGN_LEFT_MID, 14, 0);
         if (value) lv_obj_align(text(item, value, 0, 0, &lv_font_montserrat_16, muted),
@@ -280,8 +277,8 @@ struct ScreenBuilder {
         return item;
     }
 
-    lv_obj_t* toggle(int y, const char* name, Action action, bool on) {
-        auto* item = row(y, name, action);
+    lv_obj_t* toggle(int y, const char* name, Action action, bool on, int height = 65) {
+        auto* item = row(y, name, action, nullptr, height);
         auto* control = lv_switch_create(item);
         lv_obj_remove_style_all(control);
         lv_obj_clear_flag(control, LV_OBJ_FLAG_CLICKABLE);
@@ -320,35 +317,104 @@ struct ScreenBuilder {
     }
 
     void options() {
-        title("Drying options");
-        ui.optionsEditable_ = !cycle.cycleExists();
-        ui.optionsFanAvailable_ = cycle.manualFanAvailable();
-        beginList({10, 55, 378, 260});
-        auto* fan = row(0, "Manual fan", Action::none, ui.optionsFanAvailable_ ? nullptr : "Auto");
-        if (ui.optionsFanAvailable_) {
-            ui.manualFan_ = slider(fan, {145, 29, 142, 8}, 0, 100, static_cast<int>(cycle.manualFanDuty()), Action::manualFan);
-            ui.fanValue_ = text(fan, "", 302, 22);
+        title("Options");
+        ui.optionsEditable_ = cycle.optionsEditable();
+        ui.optionsRunning_ = cycle.running();
+        if (ui.optionsRunning_) {
+            auto* hint = text(root, "Pause to change options", 0, 0, &lv_font_montserrat_14, muted);
+            lv_obj_align(hint, LV_ALIGN_TOP_RIGHT, -16, 24);
         }
-        auto* rotationRow = row(74, "Spool rotation", ui.optionsEditable_ ? Action::rotate : Action::none,
-                                rotationNames[static_cast<unsigned>(cycle.settings.rotation)]);
-        ui.rotation_ = lv_obj_get_child(rotationRow, 1);
-        ui.lid_ = toggle(148, "Lid open detection", ui.optionsEditable_ ? Action::lid : Action::none, cycle.settings.lidDetection);
-        row(222, "Filament", ui.optionsEditable_ ? Action::presets : Action::none,
+        beginList({10, 55, 378, 260});
+        row(0, "Filament", ui.optionsEditable_ ? Action::presets : Action::none,
             profileName(cycle.settings.profile, cycle.settings));
-        if (!ui.optionsEditable_) text(root, "Stop the cycle to change drying options.", 8, 295, &lv_font_montserrat_14, muted);
+        char target[24], time[24];
+        targetTemperature(target, cycle.settings.targetCelsius(), cycle.settings.fahrenheit);
+        duration(time, cycle.settings.durationSeconds());
+        row(74, "Temperature", ui.optionsEditable_ ? Action::editTemperature : Action::none, target);
+        row(148, "Time", ui.optionsEditable_ ? Action::editCustom : Action::none, time);
+        row(222, "Spool rotation", ui.optionsEditable_ ? Action::rotate : Action::none,
+            rotationNames[static_cast<unsigned>(cycle.settings.rotation)]);
+        const bool manual = cycle.manualFanAvailable();
+        row(296, "Manual fan", manual ? Action::fanControl : Action::none, manual ? LV_SYMBOL_RIGHT : "Auto");
     }
 
     void settings() {
         title("Settings");
         beginList({10, 55, 378, 260});
         row(0, "Temperature unit", Action::units, cycle.settings.fahrenheit ? "°F" : "°C");
-        row(74, "Beeper", Action::sound, LV_SYMBOL_RIGHT);
+        row(74, "Beeper settings", Action::sound, LV_SYMBOL_RIGHT);
         row(148, "Screen timeout", Action::display, sleepNames[cycle.settings.displayTimeout]);
-        row(222, "Diagnostics", Action::diagnostics, LV_SYMBOL_RIGHT);
-        row(296, "Error log", Action::faultLog, LV_SYMBOL_RIGHT);
-        row(370, "Experimental", Action::experimental, LV_SYMBOL_RIGHT);
-        row(444, "Factory reset", Action::reset, LV_SYMBOL_RIGHT);
-        row(518, "About", Action::about, LV_SYMBOL_RIGHT);
+        ui.lid_ = toggle(222, "Lid open detection", cycle.cycleExists() ? Action::none : Action::lid,
+                         cycle.settings.lidDetection);
+        const auto startup = cycle.settings.powerOnProfile;
+        const char* startupName = startup == powerOnLast ? "Last program" :
+                                  (cycle.settings.hasProfile(startup) ? profileName(startup, cycle.settings) : "Off");
+        auto* startupRow = row(296, "Start on power-on", Action::powerOnSettings, startupName);
+        auto* startupValue = lv_obj_get_child(startupRow, 1);
+        lv_obj_set_width(startupValue, 168);
+        lv_label_set_long_mode(startupValue, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(startupValue, LV_TEXT_ALIGN_RIGHT, 0);
+        row(370, "Diagnostics", Action::diagnostics, LV_SYMBOL_RIGHT);
+        row(444, "Error log", Action::faultLog, LV_SYMBOL_RIGHT);
+        row(518, "Experimental", Action::experimental, LV_SYMBOL_RIGHT);
+        row(592, "Factory reset", Action::reset, LV_SYMBOL_RIGHT);
+        row(666, "About", Action::about, LV_SYMBOL_RIGHT);
+    }
+
+    void spoolRotation() {
+        backPanel("Spool rotation");
+        const auto mode = cycle.settings.rotation;
+        button({14, 65, 452, 40}, "Off", Action::rotationOff, mode == Rotation::off);
+        button({14, 111, 452, 40}, "Continuous", Action::rotationContinuous, mode == Rotation::continuous);
+        button({14, 157, 452, 40}, "Interval", Action::rotationInterval, mode == Rotation::interval);
+        if (mode != Rotation::off) {
+            auto* field = panel(root, {14, 204, 452, 58}, card, 10);
+            text(field, mode == Rotation::continuous ? "Rotation speed" : "Runs per 10 min", 14, 6);
+            ui.rotationValue_ = text(field, "", 0, 0, &lv_font_montserrat_16, accent);
+            lv_obj_align(ui.rotationValue_, LV_ALIGN_TOP_RIGHT, -14, 6);
+            if (mode == Rotation::continuous) {
+                slider(field, {25, 40, 402, 8}, 0, (maxRotationSpeed - minRotationSpeed) / rotationSpeedStep,
+                       static_cast<int>((cycle.settings.rotationSpeed - minRotationSpeed) / rotationSpeedStep),
+                       Action::rotationSpeed);
+            } else {
+                slider(field, {25, 40, 402, 8}, 1, maxRotationRuns, static_cast<int>(cycle.settings.rotationRuns),
+                       Action::rotationRuns);
+            }
+        }
+        root = panel(root, {53, 270, 374, 44}, background);
+        ui.filamentReminder_ = toggle(0, "Secure filament reminder", Action::filamentReminder,
+                                      cycle.settings.filamentReminder, 44);
+    }
+
+    void fanControl() {
+        backPanel("Manual fan");
+        auto* field = panel(root, {14, 88, 452, 112}, card, 10);
+        text(field, "Fan speed", 14, 22);
+        if (cycle.manualFanAvailable()) {
+            ui.fanValue_ = text(field, "", 383, 22);
+            ui.manualFan_ = slider(field, {30, 63, 392, 10}, 0, 100,
+                                    static_cast<int>(cycle.manualFanDuty()), Action::manualFan);
+        } else {
+            text(field, "Automatic", 340, 22, &lv_font_montserrat_16, muted);
+        }
+    }
+
+    void powerOnSettings() {
+        backPanel("Start on power-on");
+        const auto profile = cycle.settings.powerOnProfile;
+        const bool fixed = cycle.settings.hasProfile(profile);
+        button({14, 70, 452, 48}, "Off", Action::powerOnOff, profile == powerOnOff);
+        button({14, 126, 452, 48}, "Continue last program", Action::powerOnLast, profile == powerOnLast);
+        button({14, 182, 452, 48}, "Choose a startup preset", Action::choosePowerOnProfile, fixed);
+        char summary[88];
+        if (fixed) lv_snprintf(summary, sizeof summary, "Starts %s from the beginning when power is switched on.",
+                               profileName(profile, cycle.settings));
+        text(root, profile == powerOnLast && cycle.settings.lastProgram.profile == powerOnOff ?
+             "Run a drying cycle to set the last program." :
+             profile == powerOnLast ? "Resumes an interrupted cycle or starts the last program again." :
+             fixed ? summary :
+             "Choose what the dryer should do when power is switched on.",
+             16, 247, &lv_font_montserrat_16, muted, 446);
     }
 
     void experimental() {
@@ -361,19 +427,21 @@ struct ScreenBuilder {
     }
 
     void filament() {
-        backPanel("Filament");
+        backPanel(context.choosingPowerOn ? "Choose startup preset" : "Filament");
         button({14, 65, 222, 43}, "Built-in presets", Action::builtInProfiles, !context.namedProfiles);
         button({244, 65, 222, 43}, "My profiles", Action::myProfiles, context.namedProfiles);
-        button({14, 270, 452, 44}, "Save current profile", Action::saveCurrentProfile, true);
+        const bool canSave = context.namedProfiles && !context.choosingPowerOn;
+        if (canSave) button({14, 270, 452, 44}, "Save current as preset", Action::saveCurrentProfile, true);
 
-        beginList({14, 117, 452, 144});
+        beginList({14, 117, 452, canSave ? 144 : 194});
         int visible = 0;
         auto entry = [&](const char* name, unsigned temperature, unsigned humidity, unsigned profile,
                          Action edit = Action::none) {
             const int x = (visible % 2) * 226;
             const int y = (visible / 2) * 76;
             ++visible;
-            const bool selected = profile == cycle.settings.profile;
+            const auto selectedProfile = context.choosingPowerOn ? cycle.settings.powerOnProfile : cycle.settings.profile;
+            const bool selected = profile == selectedProfile;
             auto* item = panel(root, {x, y, 218, 68}, card, 12);
             bind(item, static_cast<Action>(static_cast<unsigned>(Action::presetBase) + profile));
             auto* nameLabel = text(item, name, 13, 8, &lv_font_montserrat_16, ink, 171);
@@ -403,8 +471,10 @@ struct ScreenBuilder {
         for (unsigned i = 0; i < savedProfileCount; ++i) {
             const auto& profile = cycle.settings.filaments[i];
             if (!profile.exists()) continue;
+            const auto edit = context.choosingPowerOn ? Action::none :
+                              static_cast<Action>(static_cast<unsigned>(Action::profileEditBase) + i);
             entry(profile.name, profile.temperature > limit ? limit : profile.temperature, profile.humidity,
-                  firstSavedProfile + i, static_cast<Action>(static_cast<unsigned>(Action::profileEditBase) + i));
+                  firstSavedProfile + i, edit);
         }
         if (visible == 0) text(root, "No saved profiles yet.", 14, 22, &lv_font_montserrat_16, muted);
     }
@@ -417,10 +487,12 @@ struct ScreenBuilder {
     void programField(Rect rect, const char* caption, int min, int max, Action action,
                       lv_obj_t*& label, lv_obj_t*& track) {
         auto* box = panel(root, rect, card, 12);
-        text(box, caption, 16, 14);
+        const bool compact = rect.height <= 65;
+        text(box, caption, 16, compact ? 8 : 14);
         label = text(box, "--", 0, 0, &lv_font_montserrat_24, accent);
-        lv_obj_align(label, LV_ALIGN_TOP_RIGHT, -16, 12);
-        track = slider(box, {24, rect.height - 33, rect.width - 48, 10}, min, max, min, action);
+        lv_obj_align(label, LV_ALIGN_TOP_RIGHT, -16, compact ? 5 : 12);
+        const int bottom = compact ? 20 : 33;
+        track = slider(box, {24, rect.height - bottom, rect.width - 48, 10}, min, max, min, action);
     }
 
     int maxTemperatureStep() const {
@@ -429,38 +501,43 @@ struct ScreenBuilder {
 
     void quickTemperature() {
         backPanel("Set temperature");
+        text(root, "Autosave", 380, 26, &lv_font_montserrat_14, muted);
         programField({14, 89, 452, 138}, "Target temperature", 0, maxTemperatureStep(),
                      Action::setTemperature, ui.customTemperature_, ui.temperatureSlider_);
-        button({14, 250, 452, 54}, "Apply", Action::confirm, true);
         const Filament fallback{{}, cycle.settings.targetCelsius()};
         ui.updateCustom(context.draft ? *context.draft : fallback, cycle.settings.fahrenheit);
     }
 
     void customSettings(bool named) {
-        backPanel(named ? "Profile settings" : "Custom drying");
-        button({365, 12, 100, 44}, "Save", Action::confirm, true);
-        const Filament fallback{{}, cycle.settings.customTemperature, cycle.settings.customMinutes, cycle.settings.customHumidity, cycle.settings.customMinimumMinutes};
+        backPanel(named ? "Edit preset" : "Custom drying");
+        if (named) button({326, 12, 140, 44}, "Name preset", Action::confirm, true);
+        else text(root, "Autosave", 380, 26, &lv_font_montserrat_14, muted);
+        const Filament fallback{{}, cycle.settings.customTemperature, cycle.settings.customMinutes, cycle.settings.customHumidity, cycle.settings.customHumidityHoldMinutes};
         const auto& draft = context.draft ? *context.draft : fallback;
         button({14, 65, 222, 43}, "Timed drying", Action::timedMode, draft.humidity == 0);
         button({244, 65, 222, 43}, "Humidity drying", Action::humidityMode, draft.humidity != 0);
         beginList({14, 117, 452, 197});
-        programField({0, 0, 442, 93}, "Target temperature", 0, maxTemperatureStep(),
-                     Action::setTemperature, ui.customTemperature_, ui.temperatureSlider_);
-        programField({0, 102, 442, 93}, draft.humidity ? "Maximum duration" : "Drying time",
+        const int fieldHeight = !named && draft.humidity ? 61 : 93;
+        const int fieldStep = fieldHeight + 6;
+        const int timeY = named ? fieldStep : 0;
+        if (named) programField({0, 0, 442, fieldHeight}, "Target temperature", 0, maxTemperatureStep(),
+                                Action::setTemperature, ui.customTemperature_, ui.temperatureSlider_);
+        const char* timeLabel = draft.humidity ? "Maximum duration" : (cycle.cycleExists() ? "Total drying time" : "Drying time");
+        programField({0, timeY, 442, fieldHeight}, timeLabel,
                      1, customTimeMaxMinutes / customTimeStepMinutes, Action::setTime, ui.customTime_, ui.timeSlider_);
         if (draft.humidity) {
-            programField({0, 204, 442, 93}, "Humidity target", 1, 99,
+            programField({0, timeY + fieldStep, 442, fieldHeight}, "Humidity target", 1, 99,
                          Action::setHumidity, ui.customHumidity_, ui.humiditySlider_);
-            programField({0, 306, 442, 93}, "Min. time at temp", 0, 23,
-                         Action::setMinimum, ui.minimumLabel_, ui.minimumSlider_);
+            programField({0, timeY + fieldStep * 2, 442, fieldHeight}, "Time near goal (+2% RH)", 0,
+                         customTimeMaxMinutes / customTimeStepMinutes - 1,
+                         Action::setHumidityHold, ui.humidityHoldLabel_, ui.humidityHoldSlider_);
         }
         ui.updateCustom(draft, cycle.settings.fahrenheit);
     }
 
     void nameProfile() {
-        backPanel(context.editingProfile ? "Profile name" : "Save profile");
-        button({355, 12, 111, 44}, context.editingProfile ? "Continue" : "Save",
-               Action::continueProfile, true);
+        backPanel("Save preset");
+        button({355, 12, 111, 44}, "Save", Action::continueProfile, true);
         ui.nameInput_ = lv_textarea_create(root);
         auto* name = ui.nameInput_;
         lv_obj_set_pos(name, 14, 67);
@@ -475,10 +552,10 @@ struct ScreenBuilder {
         lv_textarea_set_one_line(name, true);
         lv_textarea_set_max_length(name, profileNameLength);
         lv_textarea_set_accepted_chars(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 +_-./()");
-        lv_textarea_set_placeholder_text(name, "Filament name");
+        lv_textarea_set_placeholder_text(name, "Preset name");
         if (context.draft) lv_textarea_set_text(name, context.draft->name);
         if (context.editingProfile) button({346, 67, 120, 48}, "Delete", Action::deleteProfile);
-        else if (context.draft) {
+        if (context.draft) {
             char temp[24], time[24], summary[72];
             targetTemperature(temp, context.draft->temperature, cycle.settings.fahrenheit);
             duration(time, context.draft->minutes * 60);
@@ -487,11 +564,11 @@ struct ScreenBuilder {
             } else {
                 lv_snprintf(summary, sizeof summary, "%s   %s", temp, time);
             }
-            text(root, summary, 15, 124, &lv_font_montserrat_14, muted);
+            ui.nameSummary_ = text(root, summary, 15, 124, &lv_font_montserrat_14, muted);
         }
 
         auto* keys = lv_keyboard_create(root);
-        lv_obj_set_size(keys, 480, context.editingProfile ? 191 : 171);
+        lv_obj_set_size(keys, 480, 171);
         lv_obj_align(keys, LV_ALIGN_BOTTOM_MID, 0, 0);
         lv_obj_set_style_bg_color(keys, lv_color_hex(rail), 0);
         lv_obj_set_style_pad_all(keys, 4, 0);
@@ -514,10 +591,10 @@ struct ScreenBuilder {
         if (diagnostic) {
             button({247, 160, 219, 78}, "Full self-test", Action::allTests, true);
             button({14, 248, 219, 58}, "Component tests", static_cast<Action>(static_cast<unsigned>(Action::testBase) + SelfTest::count));
-            button({247, 248, 219, 58}, "Drying graph", Action::graph);
+            if (cycle.cycleExists()) button({247, 248, 219, 58}, "Drying graph", Action::graph);
         } else {
             ui.time_ = reading({247, 160, 219, 78}, "Time remaining");
-            button({14, 248, 452, 46}, "Drying graph", Action::graph);
+            if (cycle.cycleExists()) button({14, 248, 452, 46}, "Drying graph", Action::graph);
             panel(root, {14, 306, 452, 7}, card, 3);
             ui.progress_ = panel(root, {14, 306, 0, 7}, accent, 3);
         }
@@ -540,8 +617,7 @@ struct ScreenBuilder {
     }
 
     void graph() {
-        backPanel(context.previousGraph ? "Previous session" : "Current session");
-        button({350, 12, 116, 44}, context.previousGraph ? "Current" : "Previous", Action::previousGraph);
+        backPanel("Drying graph");
         constexpr unsigned colors[]{0x72ded7, 0xffba79, 0x91b5ff};
         text(root, "Chamber", 39, 67, &lv_font_montserrat_14, colors[0]);
         text(root, "Heater", 200, 67, &lv_font_montserrat_14, colors[1]);
@@ -610,10 +686,10 @@ struct ScreenBuilder {
         backPanel("About");
         panel(root, {14, 67, 452, 237}, card, 12);
         text(root, "ELEGOO H1 HT", 29, 92, &lv_font_montserrat_24);
-        text(root, "SPA001-MB V1.2  /  Beta 0.18", 30, 128, &lv_font_montserrat_14, muted);
+        text(root, "SPA001-MB V1.2  /  Beta 0.19", 30, 128, &lv_font_montserrat_14, muted);
         text(root, "Made by Lukas Hilverda", 30, 161, &lv_font_montserrat_16);
-        text(root, "GitHub repository", 30, 208, &lv_font_montserrat_16, accent);
-        text(root, "github.com/lukashilverda/\nelegoo-h1-ht-custom-firmware", 30, 235, &lv_font_montserrat_14, muted);
+        text(root, "lukashilverda.nl", 30, 232, &lv_font_montserrat_14, muted);
+        text(root, "github.com/lukashilverda/\nelegoo-h1-ht-custom-firmware", 30, 250, &lv_font_montserrat_14, muted);
         auto* quietZone = panel(root, {286, 101, 164, 164}, 0xffffff, 4);
         auto* qr = lv_qrcode_create(quietZone, 134, lv_color_black(), lv_color_white());
         lv_obj_center(qr);
@@ -660,12 +736,13 @@ struct ScreenBuilder {
         button({304, 224, 116, 44}, "OK", Action::confirm, true);
     }
 
-    void modal(const char* title, const char* message, const char* confirm, const char* cancel = nullptr) {
+    lv_obj_t* modal(const char* title, const char* message, const char* confirm, const char* cancel = nullptr) {
         panel(root, {52, 48, 376, 223}, rail, 12);
         text(root, title, 74, 70, &lv_font_montserrat_24);
-        text(root, message, 74, 112, &lv_font_montserrat_16, ink, 331);
+        auto* body = text(root, message, 74, 112, &lv_font_montserrat_16, ink, 331);
         if (cancel) button({161, 209, 115, 45}, cancel, Action::back);
         button({289, 209, 116, 45}, confirm, Action::confirm, true);
+        return body;
     }
 
     void startWarning() {
@@ -711,7 +788,6 @@ void Ui::selectTab(Action action) {
         lv_obj_set_style_bg_color(tab, lv_color_hex(selected ? card : rail), 0);
         const auto color = lv_color_hex(selected ? accent : muted);
         lv_obj_set_style_text_color(lv_obj_get_child(tab, 0), color, 0);
-        lv_obj_set_style_text_color(lv_obj_get_child(tab, 1), color, 0);
     }
     selectedTab_ = action;
 }
@@ -730,8 +806,8 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     const auto destination = navigationFor(page);
     const bool keepShell = selectedTab_ != Action::none && destination != Action::none;
     if (keepShell && destination == selectedTab_) {
-        if (page == Page::options && optionsEditable_ == !cycle.cycleExists() &&
-            optionsFanAvailable_ == cycle.manualFanAvailable()) return;
+        if (page == Page::options && optionsEditable_ == cycle.optionsEditable() &&
+            optionsRunning_ == cycle.running()) return;
         if (page == Page::home && homeHasCycle_ == cycle.cycleExists() &&
             homeProfile_ == cycle.settings.profile && homeFahrenheit_ == cycle.settings.fahrenheit &&
             homeTarget_ == cycle.settings.targetCelsius()) {
@@ -754,16 +830,18 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
         if (destination != Action::none) {
             ScreenBuilder navigation{*this, screen_, cycle};
             navigation.navigation();
-            content_ = panel(screen_, {railWidth, 0, 480 - railWidth, 320}, background);
+            content_ = panel(screen_, {static_cast<int>((480 + railWidth - mainWidth) / 2), 0, mainWidth, 320}, background);
         }
     }
     if (destination != Action::none) selectTab(destination);
     chamber_ = humidity_ = thermistor_ = time_ = progress_ = nullptr;
-    temperatureSlider_ = timeSlider_ = fanValue_ = rotation_ = lid_ = manualFan_ = homeAction_ = nullptr;
-    exposure_ = minimumSlider_ = minimumLabel_ = nullptr;
-    customTemperature_ = customTime_ = customHumidity_ = humiditySlider_ = nameInput_ = volumeLabel_ = nullptr;
+    temperatureSlider_ = timeSlider_ = fanValue_ = rotationValue_ = lid_ = manualFan_ = homeAction_ = nullptr;
+    filamentReminder_ = nullptr;
+    humidityHoldSlider_ = humidityHoldLabel_ = nullptr;
+    customTemperature_ = customTime_ = customHumidity_ = humiditySlider_ = nameInput_ = nameSummary_ = volumeLabel_ = nullptr;
     testPrompt_ = testYes_ = testNo_ = chart_ = chartSpan_ = nullptr;
     uartMessages_ = nullptr;
+    powerOnMessage_ = nullptr;
     chartCount_ = chartInterval_ = 0;
     readingsCached_ = false;
     page_ = page;
@@ -774,6 +852,8 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
         break;
     case Page::home: b.home(); break;
     case Page::options: b.options(); break;
+    case Page::spoolRotation: b.spoolRotation(); break;
+    case Page::fanControl: b.fanControl(); break;
     case Page::settings: b.settings(); break;
     case Page::presets: b.filament(); break;
     case Page::start: b.startWarning(); break;
@@ -781,9 +861,13 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     case Page::custom: b.customSettings(false); break;
     case Page::profileProgram: b.customSettings(true); break;
     case Page::profileName: b.nameProfile(); break;
-    case Page::deleteProfile: b.modal("Delete profile?", "Remove this filament profile.", "Delete", "Cancel"); break;
+    case Page::deleteProfile:
+        b.modal("Delete preset?", context.deletingPowerOnProfile ? "This also turns off automatic startup." :
+                "Remove this filament preset.",
+                "Delete", "Cancel");
+        break;
     case Page::profileLimit:
-        b.modal("Profile list full", "All eight slots are in use. Delete a profile in My profiles to make room.", "OK");
+        b.modal("Preset list full", "All eight slots are in use. Delete a preset in My profiles to make room.", "OK");
         break;
     case Page::units:
         b.backPanel("Temperature unit");
@@ -799,8 +883,9 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
         break;
     case Page::finished: {
         const auto completion = cycle.completion();
-        const char* message = completion == Completion::humidity ? "Minimum time at chamber temperature and 20-minute humidity goal reached." :
-                              completion == Completion::humidityTimeLimit ? "Maximum time reached. Automatic drying criteria were not confirmed." :
+        const char* message = completion == Completion::humidity ? "Humidity stayed near or below the goal for the required time." :
+                              completion == Completion::humidityTimeLimit && cycle.settings.humidityHoldMinutes() ?
+                                  "Maximum time reached before the humidity hold completed." :
                               "The selected drying time has elapsed.";
         char summary[144];
         lv_snprintf(summary, sizeof summary, "%s\nAt chamber temperature: %u min.", message, cycle.effectiveSeconds() / 60);
@@ -811,7 +896,18 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
         b.error("Cycle paused", faultMessage(cycle.notice()), cycle.notice() == Notice::thermostat);
         break;
     case Page::lid:
-        b.modal("Lid open", "Close the lid before starting or resuming a cycle.", "OK");
+        if (cycle.waitingForLid()) {
+            b.modal("Lid open", "Drying is paused. Close the lid to resume automatically.", "Stop cycle");
+        } else {
+            b.modal("Lid open", "Close the lid before starting or resuming a cycle.", "OK");
+        }
+        break;
+    case Page::powerOnSettings: b.powerOnSettings(); break;
+    case Page::powerOnWait:
+        powerOnMessage_ = b.modal("Automatic startup", "", "Cancel");
+        powerOnProgram_ = profileName(cycle.powerOnProgramProfile(), cycle.settings);
+        powerOnSeconds_ = powerOnCountdownSeconds + 1;
+        updatePowerOnCountdown(powerOnCountdownSeconds);
         break;
     case Page::diagnostics: b.readout(true); break;
     case Page::experimental: b.experimental(); break;
@@ -853,7 +949,7 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     case Page::unlock:
         panel(screen_, {38, 33, 404, 254}, rail, 12);
         text(screen_, "High temperature warning", 58, 54, &lv_font_montserrat_24, amber);
-        text(screen_, "Temperatures above 85 °C can damage filament, spools or dryer parts. Check material and spool ratings before use. This setting stays enabled after restart.",
+        text(screen_, "Temperatures above 85 °C can damage filament, spools or dryer parts. Check material and spool ratings before use. The limit returns to 85 °C after restart.",
              58, 99, &lv_font_montserrat_16, ink, 361);
         b.button({171, 224, 126, 44}, "Cancel", Action::back);
         b.button({304, 224, 116, 44}, "Unlock", Action::confirm, true);
@@ -893,6 +989,12 @@ const char* Ui::profileNameDraft() const {
     return nameInput_ ? lv_textarea_get_text(nameInput_) : "";
 }
 
+void Ui::showMissingProfileName() {
+    if (!nameSummary_) return;
+    replace(nameSummary_, "Enter a preset name.");
+    lv_obj_set_style_text_color(nameSummary_, lv_color_hex(amber), 0);
+}
+
 void Ui::updateUartMessages(const char* messages) {
     if (!uartMessages_ || !*messages) return;
     auto* list = lv_obj_get_parent(uartMessages_);
@@ -914,15 +1016,15 @@ void Ui::updateCustom(const Filament& draft, bool fahrenheit) {
         duration(value, draft.minutes * 60);
         replace(customTime_, value);
     }
-    if (minimumSlider_) {
+    if (humidityHoldSlider_) {
         const int steps = static_cast<int>(draft.minutes / customTimeStepMinutes) - 1;
-        lv_slider_set_range(minimumSlider_, 0, steps ? steps : 1);
-        if (steps) lv_obj_clear_state(minimumSlider_, LV_STATE_DISABLED);
-        else lv_obj_add_state(minimumSlider_, LV_STATE_DISABLED);
-        lv_slider_set_value(minimumSlider_, static_cast<int>(draft.minimumMinutes / customTimeStepMinutes), LV_ANIM_OFF);
-        if (draft.minimumMinutes) duration(value, draft.minimumMinutes * 60);
+        lv_slider_set_range(humidityHoldSlider_, 0, steps ? steps : 1);
+        if (steps) lv_obj_clear_state(humidityHoldSlider_, LV_STATE_DISABLED);
+        else lv_obj_add_state(humidityHoldSlider_, LV_STATE_DISABLED);
+        lv_slider_set_value(humidityHoldSlider_, static_cast<int>(draft.humidityHoldMinutes / customTimeStepMinutes), LV_ANIM_OFF);
+        if (draft.humidityHoldMinutes) duration(value, draft.humidityHoldMinutes * 60);
         else lv_snprintf(value, sizeof value, "No early stop");
-        replace(minimumLabel_, value);
+        replace(humidityHoldLabel_, value);
     }
     if (humiditySlider_) {
         lv_slider_set_value(humiditySlider_, static_cast<int>(draft.humidity), LV_ANIM_OFF);
@@ -935,6 +1037,20 @@ void Ui::updateVolume(unsigned volume) {
     char value[8];
     lv_snprintf(value, sizeof value, "%u%%", volume);
     replace(volumeLabel_, value);
+}
+
+void Ui::updatePowerOnCountdown(unsigned seconds) {
+    if (!powerOnMessage_ || seconds == powerOnSeconds_) return;
+    powerOnSeconds_ = seconds;
+    char message[112];
+    if (seconds) {
+        lv_snprintf(message, sizeof message, "Starting program \"%s\" in %u %s.",
+                    powerOnProgram_, seconds, seconds == 1 ? "second" : "seconds");
+    } else {
+        lv_snprintf(message, sizeof message, "Waiting to start \"%s\". Close the lid and wait for the sensors.",
+                    powerOnProgram_);
+    }
+    replace(powerOnMessage_, message);
 }
 
 void Ui::updateTest(const SelfTest& test) {
@@ -982,8 +1098,17 @@ void Ui::updateChart(const History& history, bool fahrenheit) {
 }
 
 void Ui::update(const Cycle& cycle, const Readings& values) {
-    replace(rotation_, rotationNames[static_cast<unsigned>(cycle.settings.rotation)]);
+    if (rotationValue_) {
+        char value[24];
+        if (cycle.settings.rotation == Rotation::continuous) {
+            lv_snprintf(value, sizeof value, "%u%%", cycle.settings.rotationSpeed);
+        } else {
+            lv_snprintf(value, sizeof value, "%u x 1 min", cycle.settings.rotationRuns);
+        }
+        replace(rotationValue_, value);
+    }
     updateToggle(lid_, cycle.settings.lidDetection);
+    updateToggle(filamentReminder_, cycle.settings.filamentReminder);
     if (manualFan_) {
         const auto duty = static_cast<int>(cycle.manualFanDuty());
         lv_slider_set_value(manualFan_, duty, LV_ANIM_OFF);
@@ -1039,12 +1164,6 @@ void Ui::update(const Cycle& cycle, const Readings& values) {
         displayedHomeTemperature_ = homeValue;
         displayedFahrenheit_ = fahrenheit;
         readingsCached_ = true;
-    }
-    if (exposure_) {
-        char air[24], climate[64];
-        temperature(air, values.chamberHundredths, fahrenheit, values.chamberValid);
-        lv_snprintf(climate, sizeof climate, "Air %s  |  %u min warm", air, cycle.effectiveSeconds() / 60);
-        replace(exposure_, climate);
     }
     const auto seconds = cycle.seconds();
     if (time_) {

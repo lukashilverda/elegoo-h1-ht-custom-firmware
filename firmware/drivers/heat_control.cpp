@@ -5,6 +5,10 @@ namespace h1 {
 bool HeatControl::demand(std::uint32_t now, unsigned target, float thermistor, int chamberHundredths, bool permitted) {
     const auto degrees = static_cast<float>(target);
     const int chamberTarget = static_cast<int>(target) * 100;
+    if (target_ != target) {
+        target_ = target;
+        chamberHold_ = false;
+    }
     if (chamberHundredths >= chamberTarget) chamberHold_ = true;
     if (chamberHundredths <= chamberTarget - 200) chamberHold_ = false;
 

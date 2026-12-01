@@ -85,18 +85,6 @@ void checkProfileSelection(lv_obj_t* selected, lv_obj_t* other) {
            lv_obj_get_style_text_color(otherTemperature, 0).full);
 }
 
-void checkShortScroll(Ui& ui, const char* lastRow, int x, int y) {
-    auto* screen = lv_scr_act();
-    auto* content = lv_obj_get_child(screen, -1);
-    auto* list = lv_obj_has_flag(content, LV_OBJ_FLAG_SCROLLABLE) ? content : lv_obj_get_child(content, -1);
-    auto* row = lv_obj_get_child(list, -1);
-    assert(hasLabel(row, lastRow));
-    assert(row->coords.y2 > list->coords.y2);
-    swipe(x, y, 0, -48);
-    assert(ui.takeAction() == Action::none);
-    assert(row->coords.y2 <= list->coords.y2);
-}
-
 void saveFrame(const std::string& directory, const char* name) {
     tick();
     auto* file = std::fopen((directory + "/" + name + ".ppm").c_str(), "wb");
@@ -137,6 +125,12 @@ int main(int argc, char* argv[]) {
     ui.show(Page::home, cycle);
     ui.update(cycle, sample);
     assert(hasLabel(lv_scr_act(), "27 °C") && hasLabel(lv_scr_act(), "19 %RH"));
+    auto* nav = lv_obj_get_child(lv_scr_act(), 0);
+    for (unsigned i = 0; i < 3; ++i) {
+        auto* tab = lv_obj_get_child(nav, i);
+        assert(lv_obj_get_child_cnt(tab) == 1);
+        assert(lv_obj_get_style_text_font(lv_obj_get_child(tab, 0), 0) == &lv_font_montserrat_24);
+    }
     saveFrame(output, "home");
     pixelsFlushed = flushWindows = 0;
     ui.update(cycle, sample);
@@ -169,38 +163,54 @@ int main(int argc, char* argv[]) {
     tick();
     assert(pixelsFlushed == 0 && flushWindows == 0);
     saveFrame(output, "options");
-    assert(!hasLabel(lv_scr_act(), "Dry to humidity"));
-    tap(ui, 390, 235, Action::lid);
+    assert(!hasLabel(lv_scr_act(), "Lid open detection"));
+    assert(!hasLabel(lv_scr_act(), "Pause to change options"));
+    const auto tapOption = [&ui](int index, Action action) {
+        auto* list = lv_obj_get_child(lv_obj_get_child(lv_scr_act(), -1), -1);
+        auto* row = lv_obj_get_child(list, index);
+        lv_obj_scroll_to_view(row, LV_ANIM_OFF);
+        tick();
+        assert(lv_obj_get_height(row) == 65);
+        tap(ui, 215, (row->coords.y1 + row->coords.y2) / 2, action);
+    };
+    tapOption(0, Action::presets);
+    tapOption(1, Action::editTemperature);
+    tapOption(2, Action::editCustom);
     assert(hasLabel(lv_scr_act(), "Interval"));
-    tap(ui, 390, 160, Action::rotate);
-    cycle.settings.nextRotation();
+    tapOption(3, Action::rotate);
+    tapOption(4, Action::fanControl);
+    ui.show(Page::spoolRotation, cycle);
     ui.update(cycle, sample);
-    assert(hasLabel(lv_scr_act(), "Continuous"));
+    saveFrame(output, "spool-rotation-interval");
+    assert(hasLabel(lv_scr_act(), "Runs per 10 min") && hasLabel(lv_scr_act(), "2 x 1 min"));
+    tap(ui, 439, 248, Action::rotationRuns);
+    assert(ui.sliderValue() == maxRotationRuns);
+    tap(ui, 238, 86, Action::rotationOff);
+    tap(ui, 238, 132, Action::rotationContinuous);
+    tap(ui, 238, 174, Action::rotationInterval);
+    cycle.settings.rotation = Rotation::continuous;
+    cycle.settings.rotationSpeed = 75;
+    ui.show(Page::spoolRotation, cycle);
+    ui.update(cycle, sample);
+    saveFrame(output, "spool-rotation-continuous");
+    assert(hasLabel(lv_scr_act(), "Rotation speed") && hasLabel(lv_scr_act(), "75%"));
+    tap(ui, 39, 248, Action::rotationSpeed);
+    assert(ui.sliderValue() == 0);
+    ui.show(Page::fanControl, cycle);
+    tick();
     assert(hasLabel(lv_scr_act(), "Manual fan"));
-    tap(ui, 312, 88, Action::manualFan);
+    tap(ui, 240, 155, Action::manualFan);
     assert(ui.sliderValue() > 40 && ui.sliderValue() < 60);
 
-    swipe(312, 88, 82, 0);
+    swipe(240, 155, 205, 0);
     assert(ui.takeAction() == Action::manualFan && ui.sliderValue() == 100);
-    checkShortScroll(ui, "Filament", 210, 273);
-    assert(ui.takeAction() == Action::none);
-    auto* oldList = lv_obj_get_child(lv_obj_get_child(lv_scr_act(), -1), -1);
-    const auto savedScroll = lv_obj_get_scroll_y(oldList);
-    assert(savedScroll > 0);
-    tap(ui, 215, 280, Action::presets);
-    ui.show(Page::presets, cycle);
-    tick();
-    tap(ui, 59, 34, Action::back);
-    ui.show(Page::options, cycle);
-    tick();
-    auto* restoredList = lv_obj_get_child(lv_obj_get_child(lv_scr_act(), -1), -1);
-    assert(lv_obj_get_scroll_y(restoredList) == savedScroll);
 
     const Inputs ready{true, 234, true, false, true, 0};
     assert(cycle.start(0, ready) == StartResult::started);
     ui.show(Page::home, cycle);
     ui.update(cycle, sample);
     tick();
+    assert(!hasLabel(lv_scr_act(), "Air 23.4 °C  |  0 min warm"));
     saveFrame(output, "running");
     tap(ui, 329, 269, Action::pause);
     tap(ui, 428, 196, Action::none);
@@ -216,13 +226,25 @@ int main(int argc, char* argv[]) {
     tap(ui, 329, 269, Action::resume);
     ui.show(Page::options, cycle);
     tick();
-    tap(ui, 312, 88 - savedScroll, Action::manualFan);
+    assert(!hasLabel(lv_scr_act(), "Pause to change options"));
+    tapOption(0, Action::presets);
+    tapOption(1, Action::editTemperature);
+    tapOption(2, Action::editCustom);
+    tapOption(3, Action::rotate);
+    tapOption(4, Action::fanControl);
+    ui.show(Page::fanControl, cycle);
+    tick();
+    tap(ui, 240, 155, Action::manualFan);
     assert(ui.sliderValue() > 40 && ui.sliderValue() < 60);
     assert(cycle.start(900, ready) == StartResult::started);
     ui.show(Page::options, cycle);
     tick();
-    assert(hasLabel(lv_scr_act(), "Auto"));
-    tap(ui, 312, 88, Action::none);
+    assert(hasLabel(lv_scr_act(), "Auto") && hasLabel(lv_scr_act(), "Pause to change options"));
+    for (int row = 0; row < 5; ++row) tapOption(row, Action::none);
+    ui.show(Page::fanControl, cycle);
+    tick();
+    assert(hasLabel(lv_scr_act(), "Automatic"));
+    tap(ui, 240, 155, Action::none);
     cycle.stop();
 
     ui.show(Page::start, cycle);
@@ -310,7 +332,7 @@ int main(int argc, char* argv[]) {
 
     ui.show(Page::presets, cycle);
     tick();
-    assert(hasLabel(lv_scr_act(), "PLA") && hasLabel(lv_scr_act(), "Save current profile"));
+    assert(hasLabel(lv_scr_act(), "PLA") && !hasLabel(lv_scr_act(), "Save current as preset"));
     auto* builtInList = lv_obj_get_child(lv_scr_act(), -1);
     auto* firstCard = lv_obj_get_child(builtInList, 0);
     auto* secondCard = lv_obj_get_child(builtInList, 1);
@@ -327,19 +349,19 @@ int main(int argc, char* argv[]) {
     const auto builtInScroll = lv_obj_get_scroll_y(builtInList);
     assert(builtInScroll > 0);
     saveFrame(output, "presets");
-    tap(ui, 224, 292, Action::saveCurrentProfile);
     tap(ui, 350, 87, Action::myProfiles);
     UiContext named{};
     named.namedProfiles = true;
     ui.show(Page::presets, cycle, named);
     tick();
     assert(!hasLabel(lv_scr_act(), "PLA") && hasLabel(lv_scr_act(), "No saved profiles yet."));
+    assert(hasLabel(lv_scr_act(), "Save current as preset") && !hasLabel(lv_scr_act(), "+ New preset"));
     assert(cycle.saveProfile(0, {"PETG-CF", 65, 360, 20}));
     assert(cycle.saveProfile(2, {"PLA matte", 55, 240, 0}));
     ui.show(Page::presets, cycle, named);
     saveFrame(output, "my-profiles");
     assert(hasLabel(lv_scr_act(), "PETG-CF") && hasLabel(lv_scr_act(), "20% RH") &&
-           hasLabel(lv_scr_act(), "Save current profile"));
+           hasLabel(lv_scr_act(), "Save current as preset"));
     tap(ui, 130, 144, static_cast<Action>(static_cast<unsigned>(Action::presetBase) + firstSavedProfile));
     auto* ownList = lv_obj_get_child(lv_scr_act(), -1);
     auto* firstOwn = lv_obj_get_child(ownList, 0);
@@ -352,40 +374,89 @@ int main(int argc, char* argv[]) {
     tap(ui, 198, 162, Action::profileEditBase);
     tap(ui, 342, 146, static_cast<Action>(static_cast<unsigned>(Action::presetBase) + firstSavedProfile + 2));
     tap(ui, 424, 162, static_cast<Action>(static_cast<unsigned>(Action::profileEditBase) + 2));
-    tap(ui, 224, 292, Action::saveCurrentProfile);
+    tap(ui, 300, 292, Action::saveCurrentProfile);
     tap(ui, 123, 87, Action::builtInProfiles);
     ui.show(Page::presets, cycle);
     tick();
     assert(lv_obj_get_scroll_y(lv_obj_get_child(lv_scr_act(), -1)) == builtInScroll);
 
     UiContext draftSettings{};
-    Filament custom{{}, 65, 360, 20};
+    Filament custom{{}, 65, 360, 20, 120};
     draftSettings.draft = &custom;
     ui.show(Page::temperature, cycle, draftSettings);
     saveFrame(output, "temperature");
     assert(hasLabel(lv_scr_act(), "65 °C"));
+    assert(hasLabel(lv_scr_act(), "Autosave") && !hasLabel(lv_scr_act(), "Apply"));
     tap(ui, 442, 198, Action::setTemperature);
     assert(ui.sliderValue() == (regularTemperatureLimit - customTemperatureMin) / customTemperatureStep);
-    tap(ui, 234, 276, Action::confirm);
+    tap(ui, 58, 34, Action::back);
+    assert(!hasLabel(lv_scr_act(), "Save as preset"));
 
     ui.show(Page::custom, cycle, draftSettings);
     saveFrame(output, "custom");
-    tap(ui, 430, 182, Action::setTemperature);
-    assert(ui.sliderValue() == (regularTemperatureLimit - customTemperatureMin) / customTemperatureStep);
-    tap(ui, 432, 284, Action::setTime);
+    assert(!hasLabel(lv_scr_act(), "Target temperature") && !hasLabel(lv_scr_act(), "Apply") &&
+           !hasLabel(lv_scr_act(), "Save as preset"));
+    assert(hasLabel(lv_scr_act(), "Humidity target") && hasLabel(lv_scr_act(), "Time near goal (+2% RH)"));
+    assert(hasLabel(lv_scr_act(), "02:00"));
+    tap(ui, 432, 163, Action::setTime);
     assert(ui.sliderValue() == customTimeMaxMinutes / customTimeStepMinutes);
     custom.temperature = 85;
     custom.minutes = 720;
     ui.updateCustom(custom, false);
-    assert(hasLabel(lv_scr_act(), "85 °C") && hasLabel(lv_scr_act(), "12:00"));
+    assert(hasLabel(lv_scr_act(), "12:00"));
     tap(ui, 350, 87, Action::humidityMode);
     tap(ui, 124, 87, Action::timedMode);
-    tap(ui, 400, 32, Action::confirm);
+    tap(ui, 59, 34, Action::back);
 
     ui.show(Page::settings, cycle);
     tick();
-    tap(ui, 243, 162, Action::sound);
-    tap(ui, 243, 234, Action::display);
+    tap(ui, 243, 87, Action::units);
+    tap(ui, 243, 161, Action::sound);
+    tap(ui, 243, 235, Action::display);
+    tap(ui, 390, 303, Action::lid);
+    auto* settings = lv_obj_get_child(lv_obj_get_child(lv_scr_act(), -1), -1);
+    auto* powerOn = lv_obj_get_child(settings, 4);
+    assert(hasLabel(powerOn, "Off"));
+    lv_obj_scroll_to_view(powerOn, LV_ANIM_OFF);
+    tick();
+    tap(ui, 243, (powerOn->coords.y1 + powerOn->coords.y2) / 2, Action::powerOnSettings);
+    ui.show(Page::powerOnSettings, cycle);
+    saveFrame(output, "power-on-settings");
+    tap(ui, 243, 92, Action::powerOnOff);
+    tap(ui, 243, 150, Action::powerOnLast);
+    tap(ui, 243, 205, Action::choosePowerOnProfile);
+    const auto checkStartupName = [&](const char* name) {
+        ui.show(Page::settings, cycle);
+        tick();
+        auto* menu = lv_obj_get_child(lv_obj_get_child(lv_scr_act(), -1), -1);
+        auto* row = lv_obj_get_child(menu, 4);
+        auto* label = lv_obj_get_child(row, 0);
+        auto* value = lv_obj_get_child(row, 1);
+        assert(hasLabel(row, name));
+        assert(label->coords.x2 < value->coords.x1 && lv_label_get_long_mode(value) == LV_LABEL_LONG_DOT);
+    };
+    assert(cycle.settings.setPowerOnProfile(powerOnLast));
+    checkStartupName("Last program");
+    auto startup = named;
+    startup.choosingPowerOn = true;
+    assert(cycle.settings.setPowerOnProfile(firstSavedProfile));
+    checkStartupName("PETG-CF");
+    ui.show(Page::presets, cycle, startup);
+    saveFrame(output, "power-on-preset");
+    assert(!hasLabel(lv_scr_act(), "Edit") && !hasLabel(lv_scr_act(), "Save current as preset"));
+    tap(ui, 125, 145, static_cast<Action>(static_cast<unsigned>(Action::presetBase) + firstSavedProfile));
+    constexpr unsigned absPreset = 3;
+    assert(cycle.settings.setPowerOnProfile(absPreset));
+    checkStartupName("ABS");
+    ui.show(Page::powerOnWait, cycle);
+    assert(hasLabel(lv_scr_act(), "Starting program \"ABS\" in 10 seconds."));
+    ui.updatePowerOnCountdown(1);
+    assert(hasLabel(lv_scr_act(), "Starting program \"ABS\" in 1 second."));
+    ui.updatePowerOnCountdown(0);
+    assert(hasLabel(lv_scr_act(), "Waiting to start \"ABS\". Close the lid and wait for the sensors."));
+    assert(hasLabel(lv_scr_act(), "Cancel"));
+    tick();
+    tap(ui, 349, 228, Action::confirm);
     ui.show(Page::display, cycle);
     tick();
     tap(ui, 434, 159, Action::displayTimeout);
@@ -395,7 +466,9 @@ int main(int argc, char* argv[]) {
     ui.show(Page::settings, cycle);
     tick();
     auto* settingsList = lv_obj_get_child(lv_obj_get_child(lv_scr_act(), -1), -1);
-    auto* experimental = lv_obj_get_child(settingsList, 5);
+    assert(hasLabel(lv_obj_get_child(settingsList, 5), "Diagnostics"));
+    assert(hasLabel(lv_obj_get_child(settingsList, 6), "Error log"));
+    auto* experimental = lv_obj_get_child(settingsList, 7);
     assert(hasLabel(experimental, "Experimental"));
     lv_obj_scroll_to_view(experimental, LV_ANIM_OFF);
     tick();
@@ -452,6 +525,7 @@ int main(int argc, char* argv[]) {
     ui.show(Page::diagnostics, cycle);
     ui.update(cycle, changed);
     saveFrame(output, "diagnostics");
+    assert(!hasLabel(lv_scr_act(), "Drying graph"));
     tap(ui, 355, 190, Action::allTests);
     tap(ui, 102, 270, static_cast<Action>(static_cast<unsigned>(Action::testBase) + SelfTest::count));
 
@@ -487,10 +561,11 @@ int main(int argc, char* argv[]) {
     }
     ui.show(Page::profileName, cycle, context);
     saveFrame(output, "profile-name");
-    assert(std::strcmp(ui.profileNameDraft(), "PETG-CF") == 0 && hasLabel(lv_scr_act(), "Save profile"));
+    assert(std::strcmp(ui.profileNameDraft(), "PETG-CF") == 0 && hasLabel(lv_scr_act(), "Save preset"));
     tap(ui, 403, 34, Action::continueProfile);
     ui.show(Page::profileProgram, cycle, context);
     saveFrame(output, "profile-program");
+    tap(ui, 398, 32, Action::confirm);
     assert(hasLabel(lv_scr_act(), "20% RH") && hasLabel(lv_scr_act(), "Maximum duration"));
     auto* rhLabel = findLabel(lv_scr_act(), "Humidity target");
     lv_obj_scroll_to_view(lv_obj_get_parent(rhLabel), LV_ANIM_OFF);
@@ -500,12 +575,12 @@ int main(int argc, char* argv[]) {
     lv_obj_get_coords(rhTrack, &bounds);
     tap(ui, bounds.x2, (bounds.y1 + bounds.y2) / 2, Action::setHumidity);
     assert(ui.sliderValue() == 99);
-    auto* minLabel = findLabel(lv_scr_act(), "Min. time at temp");
-    lv_obj_scroll_to_view(lv_obj_get_parent(minLabel), LV_ANIM_OFF);
+    auto* holdLabel = findLabel(lv_scr_act(), "Time near goal (+2% RH)");
+    lv_obj_scroll_to_view(lv_obj_get_parent(holdLabel), LV_ANIM_OFF);
     tick();
-    auto* minTrack = lv_obj_get_child(lv_obj_get_parent(minLabel), -1);
-    lv_obj_get_coords(minTrack, &bounds);
-    tap(ui, bounds.x2, (bounds.y1 + bounds.y2) / 2, Action::setMinimum);
+    auto* holdTrack = lv_obj_get_child(lv_obj_get_parent(holdLabel), -1);
+    lv_obj_get_coords(holdTrack, &bounds);
+    tap(ui, bounds.x2, (bounds.y1 + bounds.y2) / 2, Action::setHumidityHold);
     assert(ui.sliderValue() == custom.minutes / customTimeStepMinutes - 1);
     ui.show(Page::faultLog, cycle, context);
     saveFrame(output, "error-log");
@@ -523,7 +598,49 @@ int main(int argc, char* argv[]) {
     saveFrame(output, "unlock");
     ui.show(Page::about, cycle);
     saveFrame(output, "about");
-    assert(hasLabel(lv_scr_act(), "Made by Lukas Hilverda"));
+    assert(hasLabel(lv_scr_act(), "Made by Lukas Hilverda") && hasLabel(lv_scr_act(), "lukashilverda.nl"));
+
+    Cycle example;
+    ui.show(Page::spoolRotation, example);
+    auto* reminder = lv_obj_get_parent(findLabel(lv_scr_act(), "Secure filament reminder"));
+    auto* reminderSwitch = lv_obj_get_child(reminder, -1);
+    lv_obj_scroll_to_view(reminder, LV_ANIM_OFF);
+    tick();
+    assert(lv_obj_has_state(reminderSwitch, LV_STATE_CHECKED));
+    tap(ui, 392, (reminder->coords.y1 + reminder->coords.y2) / 2, Action::filamentReminder);
+    example.settings.filamentReminder = false;
+    ui.update(example, sample);
+    assert(!lv_obj_has_state(reminderSwitch, LV_STATE_CHECKED));
+    saveFrame(output, "filament-reminder-off");
+
+    Filament examplePreset{{}, 65, 360};
+    UiContext creation{&examplePreset};
+    creation.namedProfiles = true;
+    ui.show(Page::presets, example, creation);
+    saveFrame(output, "new-preset-1-my-profiles");
+    tap(ui, 235, 291, Action::saveCurrentProfile);
+    std::strcpy(examplePreset.name, "PETG Matte");
+    ui.show(Page::profileName, example, creation);
+    saveFrame(output, "new-preset-3-name");
+    tap(ui, 403, 34, Action::continueProfile);
+    assert(example.saveProfile(0, examplePreset));
+    ui.show(Page::presets, example, creation);
+    saveFrame(output, "new-preset-4-saved");
+    assert(hasLabel(lv_scr_act(), "PETG Matte") && hasLabel(lv_scr_act(), LV_SYMBOL_OK));
+
+    assert(example.saveProfile(0, {"PETG-CF", 65, 360, 20, 120}));
+    assert(example.start(0, ready) == StartResult::started);
+    auto drying = ready;
+    drying.chamberTenths = drying.filteredChamberTenths = 645;
+    drying.thermistorTenths = 650;
+    drying.humidityTenths = 260;
+    example.update(42 * 60 * 1000, drying);
+    Ui dryingPreview;
+    dryingPreview.show(Page::home, example);
+    dryingPreview.update(example, {6450, 260, 6500, true, true, lv_tick_get()});
+    assert(hasLabel(lv_scr_act(), "65 °C") && hasLabel(lv_scr_act(), "26 %RH"));
+    saveFrame(output, "home-drying");
+
     lv_mem_monitor_t memory{};
     lv_mem_monitor(&memory);
     assert(memory.max_used < 24 * 1024);

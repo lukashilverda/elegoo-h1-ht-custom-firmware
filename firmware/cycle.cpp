@@ -5,44 +5,27 @@ namespace {
 constexpr unsigned fanTimeoutMs = 1500;
 constexpr unsigned pauseCloseMs = 5000;
 constexpr unsigned rotationMs = 60000;
-constexpr unsigned rotationPeriodMs = 300000;
+constexpr unsigned rotationWindowMs = 10 * 60000;
 // Use the heater's first soak band and duration to qualify a warm exhaust path.
 constexpr int ventWarmupMarginTenths = 40;
 constexpr unsigned ventQualificationMs = 8000;
 constexpr unsigned heatTimeoutMs = 3600000;
 constexpr int heatTimeoutMarginTenths = 50;
 constexpr unsigned chamberQualificationMs = 5 * 60 * 1000;
-constexpr unsigned humidityQualificationMs = 20 * 60 * 1000;
 constexpr unsigned maxObservationGapMs = 300; // Same maximum gap as the output lease.
+constexpr int humidityToleranceTenths = 20;
 
-// Saturation pressure in Pa at 40, 45, ... 105 C (Buck equation).
-// Linear interpolation is used only within 2 C of a selectable target.
-int saturationPa(int tenths) {
-    constexpr int pressure[]{7382, 9592, 12349, 15760, 19945, 25041, 31201,
-                             38595, 47410, 57854, 70152, 84549, 101308, 120713};
-    const auto index = (tenths - 400) / 50;
-    return pressure[index] + (pressure[index + 1] - pressure[index]) * ((tenths - 400) % 50) / 50;
-}
-
-bool validProgram(unsigned temperature, unsigned minutes, unsigned humidity, unsigned minimum) {
+bool validProgram(unsigned temperature, unsigned minutes, unsigned humidity, unsigned humidityHoldMinutes) {
     return temperature >= customTemperatureMin && temperature <= maxDryingTemperature &&
            (temperature - customTemperatureMin) % customTemperatureStep == 0 &&
            minutes >= customTimeStepMinutes && minutes <= customTimeMaxMinutes &&
-           minutes % customTimeStepMinutes == 0 && humidity < 100 && minimum % customTimeStepMinutes == 0 &&
-           (minimum == 0 || (humidity && minimum < minutes));
+           minutes % customTimeStepMinutes == 0 && humidity < 100 && humidityHoldMinutes % customTimeStepMinutes == 0 &&
+           (humidityHoldMinutes == 0 || (humidity && humidityHoldMinutes < minutes));
 }
 }
 
 bool Filament::valid() const {
-    return name[profileNameLength] == 0 && validProgram(temperature, minutes, humidity, minimumMinutes);
-}
-
-void Settings::nextRotation() {
-    switch (rotation) {
-    case Rotation::off: rotation = Rotation::interval; break;
-    case Rotation::interval: rotation = Rotation::continuous; break;
-    case Rotation::continuous: rotation = Rotation::off; break;
-    }
+    return name[profileNameLength] == 0 && validProgram(temperature, minutes, humidity, humidityHoldMinutes);
 }
 
 unsigned Settings::targetCelsius() const {
@@ -62,19 +45,45 @@ unsigned Settings::humidityTarget() const {
     return custom() ? customHumidity : 0;
 }
 
-unsigned Settings::minimumMinutes() const {
-    if (named()) return filament().minimumMinutes;
-    return custom() ? customMinimumMinutes : 0;
+unsigned Settings::humidityHoldMinutes() const {
+    if (named()) return filament().humidityHoldMinutes;
+    return custom() ? customHumidityHoldMinutes : 0;
+}
+
+DryingProgram Settings::program() const {
+    return {targetCelsius(), durationSeconds() / 60, humidityTarget(), humidityHoldMinutes(), profile};
+}
+
+bool Settings::hasProfile(unsigned index) const {
+    return index < firstSavedProfile ||
+           (index - firstSavedProfile < filaments.size() && filaments[index - firstSavedProfile].exists());
+}
+
+bool Settings::setPowerOnProfile(unsigned index) {
+    if (index != powerOnOff && index != powerOnLast && (index == customProfile || !hasProfile(index))) {
+        return false;
+    }
+    powerOnProfile = index;
+    return true;
 }
 
 bool Settings::customValid() const {
-    return validProgram(customTemperature, customMinutes, customHumidity, customMinimumMinutes);
+    return validProgram(customTemperature, customMinutes, customHumidity, customHumidityHoldMinutes);
 }
 
 bool Settings::valid() const {
-    if (profile >= firstSavedProfile + filaments.size() ||
-        (named() && !filament().exists()) || !customValid() ||
+    if (!hasProfile(profile) || !customValid() ||
         volume > 100 || displayTimeout >= sleepMinutes.size() || (soundMask & ~allSounds)) return false;
+    if (rotationSpeed < minRotationSpeed || rotationSpeed > maxRotationSpeed ||
+        (rotationSpeed - minRotationSpeed) % rotationSpeedStep ||
+        !rotationRuns || rotationRuns > maxRotationRuns) return false;
+    if (powerOnProfile != powerOnOff && powerOnProfile != powerOnLast &&
+        (powerOnProfile == customProfile || !hasProfile(powerOnProfile))) return false;
+    if (lastProgram.profile != powerOnOff &&
+        (lastProgram.profile >= firstSavedProfile + filaments.size() ||
+         !validProgram(lastProgram.temperature, lastProgram.minutes, lastProgram.humidity, lastProgram.humidityHoldMinutes))) {
+        return false;
+    }
     for (const auto& item : filaments) {
         if (!item.valid()) return false;
     }
@@ -85,7 +94,7 @@ void Settings::setHighTemperature(bool enabled) {
     highTemperature = enabled;
 }
 
-Cycle::Cycle(SavedCycle saved) : settings(saved.settings) {
+Cycle::Cycle(SavedCycle saved) : settings(saved.settings), powerOnBlocked_(saved.powerOnBlocked) {
     if (saved.seconds != 0) {
         phase_ = Phase::recovery;
         remainingMs_ = saved.seconds * 1000;
@@ -100,51 +109,113 @@ unsigned Cycle::seconds() const {
 }
 
 SavedCycle Cycle::snapshot() const {
-    const bool recoverable = cycleExists() && notice_ != Notice::thermostat;
+    const bool recoverable = cycleExists() && remainingMs_ && notice_ != Notice::thermostat;
     return {settings, recoverable ? seconds() : 0u, recoverable ? totalSeconds_ : 0u,
-            recoverable ? effectiveSeconds() : 0u};
+            recoverable ? effectiveSeconds() : 0u,
+            powerOnBlocked_ || (phase_ == Phase::paused && !waitingForLid())};
+}
+
+void Cycle::adjustPausedProgram(const DryingProgram& previous) {
+    if (phase_ != Phase::paused) return;
+    if (settings.targetCelsius() != previous.temperature) effectiveMs_ = 0;
+
+    const unsigned duration = settings.durationSeconds();
+    if (duration == previous.minutes * 60 && (!settings.humidityTarget() || totalSeconds_ == duration)) return;
+    totalSeconds_ = duration;
+    const unsigned totalMs = duration * 1000;
+    remainingMs_ = totalMs > elapsedAtPauseMs_ ? totalMs - elapsedAtPauseMs_ : 0;
 }
 
 void Cycle::selectProfile(unsigned profile) {
-    if (phase_ != Phase::idle) return;
-    if (profile < firstSavedProfile ||
-        (profile - firstSavedProfile < settings.filaments.size() &&
-         settings.filaments[profile - firstSavedProfile].exists())) settings.profile = profile;
+    if (!optionsEditable() || !settings.hasProfile(profile) || settings.profile == profile) return;
+    const auto previous = settings.program();
+    settings.profile = profile;
+    adjustPausedProgram(previous);
+}
+
+void Cycle::deleteProfile(unsigned slot) {
+    if (!optionsEditable() || slot >= settings.filaments.size()) return;
+    const auto profile = firstSavedProfile + slot;
+    if (settings.profile == profile) selectProfile(0);
+    if (settings.powerOnProfile == profile) settings.powerOnProfile = powerOnOff;
+    settings.filaments[slot] = {};
 }
 
 bool Cycle::saveProfile(unsigned slot, const Filament& item) {
-    if (phase_ != Phase::idle || slot >= settings.filaments.size() || !item.exists() ||
+    if (!optionsEditable() || slot >= settings.filaments.size() || !item.exists() ||
         !item.valid() || item.temperature > settings.temperatureLimit()) return false;
+    const auto previous = settings.program();
     settings.filaments[slot] = item;
     settings.profile = firstSavedProfile + slot;
+    adjustPausedProgram(previous);
     return true;
 }
 
-void Cycle::selectCustom(unsigned temperature, unsigned minutes, unsigned humidity, unsigned minimumMinutes) {
-    if (phase_ != Phase::idle) return;
-    if (!validProgram(temperature, minutes, humidity, minimumMinutes) || temperature > settings.temperatureLimit()) return;
+void Cycle::selectCustom(unsigned temperature, unsigned minutes, unsigned humidity, unsigned humidityHoldMinutes) {
+    if (!optionsEditable()) return;
+    if (!validProgram(temperature, minutes, humidity, humidityHoldMinutes) || temperature > settings.temperatureLimit()) return;
+    const auto previous = settings.program();
     settings.profile = customProfile;
     settings.customTemperature = temperature;
     settings.customMinutes = minutes;
     settings.customHumidity = humidity;
-    settings.customMinimumMinutes = minimumMinutes;
+    settings.customHumidityHoldMinutes = humidityHoldMinutes;
+    adjustPausedProgram(previous);
 }
 
-StartResult Cycle::start(std::uint32_t now, const Inputs& inputs) {
+bool Cycle::canStartOnPowerOn() const {
+    if (powerOnBlocked_ || (phase_ != Phase::idle && phase_ != Phase::recovery)) return false;
+    const auto preset = settings.powerOnProfile;
+    if (preset == powerOnLast) return phase_ == Phase::recovery || settings.lastProgram.profile != powerOnOff;
+    return preset != customProfile && settings.hasProfile(preset);
+}
+
+void Cycle::selectPowerOnProgram() {
+    if (settings.powerOnProfile != powerOnLast) {
+        stop();
+        selectProfile(settings.powerOnProfile);
+    } else if (phase_ == Phase::idle) {
+        auto last = settings.lastProgram;
+        if (last.temperature > settings.temperatureLimit()) last.temperature = settings.temperatureLimit();
+        if (settings.hasProfile(last.profile)) selectProfile(last.profile);
+        if (settings.profile != last.profile || !settings.program().matches(last)) {
+            selectCustom(last.temperature, last.minutes, last.humidity, last.humidityHoldMinutes);
+        }
+    }
+}
+
+unsigned Cycle::powerOnProgramProfile() const {
+    if (!canStartOnPowerOn()) return settings.profile;
+    auto preview = *this;
+    preview.selectPowerOnProgram();
+    return preview.settings.profile;
+}
+
+StartResult Cycle::start(std::uint32_t now, const Inputs& inputs, StartTrigger trigger) {
     if (phase_ != Phase::idle && phase_ != Phase::paused && phase_ != Phase::recovery) {
         return StartResult::unavailable;
     }
+    if (trigger == StartTrigger::powerOn && !canStartOnPowerOn()) return StartResult::unavailable;
+    if (trigger == StartTrigger::lidClosed && !waitingForLid()) return StartResult::unavailable;
     if (notice_ == Notice::thermostat) return StartResult::unavailable;
-    if (inputs.overTemperature) return StartResult::tooHot;
-    if (settings.lidDetection && inputs.lidOpen) return StartResult::closeLid;
+    if (phase_ == Phase::paused && !remainingMs_) {
+        finish(settings.humidityTarget() ? Completion::humidityTimeLimit : Completion::time);
+        return StartResult::finished;
+    }
+    if (shouldReportOverTemperature(inputs)) return StartResult::tooHot;
+    if (inputs.lidOpen && (settings.lidDetection || trigger != StartTrigger::manual)) return StartResult::closeLid;
     if (!inputs.chamberValid || !inputs.thermistorValid) return StartResult::waitingForSensors;
+    if (trigger != StartTrigger::manual && inputs.ventFaults) return StartResult::unavailable;
 
+    if (trigger == StartTrigger::powerOn) selectPowerOnProgram();
     const bool freshStart = phase_ == Phase::idle;
     if (freshStart) {
         totalSeconds_ = settings.durationSeconds();
         remainingMs_ = totalSeconds_ * 1000;
         effectiveMs_ = 0;
     }
+    settings.lastProgram = settings.program();
+    powerOnBlocked_ = false;
     const int target = static_cast<int>(settings.targetCelsius()) * 10;
     const bool warm = inputs.filteredChamberTenths >= target || inputs.thermistorTenths >= target;
     phase_ = warm ? Phase::warmStart : Phase::drying;
@@ -175,6 +246,7 @@ void Cycle::finish(Completion completion) {
     completion_ = completion;
     phase_ = Phase::finished;
     vents_ = VentTarget::closed;
+    manualFan_ = 0;
 }
 
 void Cycle::thermostatFault(std::uint32_t now) {
@@ -182,8 +254,10 @@ void Cycle::thermostatFault(std::uint32_t now) {
 }
 
 void Cycle::suspend(std::uint32_t now, Notice reason) {
+    if (running()) elapsedAtPauseMs_ = totalSeconds_ * 1000 - remainingMs_;
     phase_ = Phase::paused;
     notice_ = reason;
+    if (reason != Notice::none && reason != Notice::lid) powerOnBlocked_ = true;
     pendingVentClose_ = reason == Notice::none;
     if (!pendingVentClose_) vents_ = VentTarget::closed;
     pausedAt_ = now;
@@ -211,6 +285,7 @@ void Cycle::acknowledge() {
 void Cycle::restoreDefaults() {
     stop();
     settings = {};
+    powerOnBlocked_ = false;
 }
 
 void Cycle::setManualFan(unsigned percent, bool lidOpen) {
@@ -222,7 +297,13 @@ void Cycle::setManualFan(unsigned percent, bool lidOpen) {
 void Cycle::update(std::uint32_t now, const Inputs& inputs) {
     const unsigned elapsed = now - lastTick_;
     const bool lidPause = inputs.lidOpen && settings.lidDetection;
+    const bool reportOverTemperature = shouldReportOverTemperature(inputs);
     if (lidPause) manualFan_ = 0;
+    if (waitingForLid()) {
+        if (reportOverTemperature) suspend(now, Notice::overTemperature);
+        else if (inputs.ventFaults & 1u) suspend(now, Notice::exhaust);
+        else if (inputs.ventFaults & 2u) suspend(now, Notice::inlet);
+    }
     if (phase_ == Phase::paused && pendingVentClose_ &&
         (lidPause || now - pausedAt_ >= pauseCloseMs)) {
         vents_ = VentTarget::closed;
@@ -256,12 +337,12 @@ void Cycle::update(std::uint32_t now, const Inputs& inputs) {
     }
 
     Notice reason = Notice::none;
-    if (inputs.overTemperature) reason = Notice::overTemperature;
-    else if (lidPause) reason = Notice::lid;
+    if (reportOverTemperature) reason = Notice::overTemperature;
     else if (!inputs.thermistorValid) reason = Notice::thermistor;
     else if (!inputs.chamberValid) reason = Notice::humidity;
     else if (inputs.ventFaults & 1u) reason = Notice::exhaust;
     else if (inputs.ventFaults & 2u) reason = Notice::inlet;
+    else if (lidPause) reason = Notice::lid;
     else if (now - fanFeedbackAt_ >= fanTimeoutMs) reason = Notice::fan;
     else if (now - heatStartedAt_ >= heatTimeoutMs) {
         reason = Notice::heatTimeout;
@@ -301,23 +382,25 @@ void Cycle::trackExposure(unsigned elapsed, const Inputs& inputs, int target) {
         stableChamberMs_ = 0;
     }
     previousChamberOk_ = warm;
-    const auto rh = static_cast<int>(settings.humidityTarget());
-    const bool dry = rh && stableChamberMs_ == chamberQualificationMs &&
-                     inputs.humidityTenths <= rh * 10 &&
-                     inputs.humidityTenths * saturationPa(inputs.chamberTenths) <= rh * 10 * saturationPa(target);
+    const unsigned holdMinutes = settings.humidityHoldMinutes();
+    const auto humidityCeiling = static_cast<int>(settings.humidityTarget()) * 10 + humidityToleranceTenths;
+    const bool dry = holdMinutes && phase_ == Phase::drying && !inputs.lidOpen &&
+                     inputs.humidityTenths >= 0 && inputs.humidityTenths <= humidityCeiling;
     stableHumidityMs_ = dry && previousHumidityOk_ ? stableHumidityMs_ + elapsed : 0;
     previousHumidityOk_ = dry;
-    const unsigned minimum = settings.minimumMinutes();
-    if (minimum && effectiveSeconds() >= minimum * 60 && stableHumidityMs_ >= humidityQualificationMs) {
+    if (dry && stableHumidityMs_ >= holdMinutes * 60 * 1000) {
         finish(Completion::humidity);
     }
 }
 
 Outputs Cycle::outputs(std::uint32_t now) const {
-    const bool rotate = settings.rotation == Rotation::continuous ||
-                        (settings.rotation == Rotation::interval && (now - rotationAt_) % rotationPeriodMs < rotationMs);
+    const bool continuous = settings.rotation == Rotation::continuous;
+    const bool rotate = continuous ||
+                        (settings.rotation == Rotation::interval &&
+                         (now - rotationAt_) % (rotationWindowMs / settings.rotationRuns) < rotationMs);
     return {vents_, running() || manualFan_, phase_ == Phase::drying && sawFanPulse_ && rotate,
-            settings.lidDetection, manualFan_};
+            settings.lidDetection, manualFan_, 3, false,
+            static_cast<std::uint8_t>(continuous ? settings.rotationSpeed : maxRotationSpeed)};
 }
 
 }  // namespace h1::cold

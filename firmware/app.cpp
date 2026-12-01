@@ -206,8 +206,9 @@ Melody melodyFor(Sound sound) {
 
 class Application {
 public:
-    Application(Journal& journal, const SavedCycle& saved, Sensors& sensors, bool watchdogReady) :
-        journal_(journal), sensors_(sensors), cycle_(saved), faults_(journal.faults()), watchdogReady_(watchdogReady) {
+    Application(Journal& journal, const SavedCycle& saved, Sensors& sensors, bool watchdogReady, bool powerOn) :
+        journal_(journal), sensors_(sensors), cycle_(saved), faults_(journal.faults()), watchdogReady_(watchdogReady),
+        powerOn_(powerOn) {
         go(Page::boot);
     }
 
@@ -216,6 +217,7 @@ public:
         const auto inputs = sensors_.poll(now);
         auto action = ui_.takeAction();
         const auto before = cycle_.phase();
+        const auto beforeNotice = cycle_.notice();
         const bool testing = test_.active();
         const auto heatBudget = sensors_.heatBudget(now, testing);
         cycle_.update(now, inputs);
@@ -244,13 +246,11 @@ public:
         }
 
         if (cycle_.running()) sampleChart(inputs);
-        if (cycle_.phase() != before) {
+        if (cycle_.phase() != before || cycle_.notice() != beforeNotice) {
             checkpoint_ = true;
             if (cycle_.phase() == Phase::finished) {
-                finishHistory();
                 action = Action::none;
-                go(Page::finished);
-                play(Sound::finished, now);
+                showFinished(now);
             } else if (cycle_.notice() != Notice::none) {
                 action = Action::none;
                 if (cycle_.notice() == Notice::lid) go(Page::lid);
@@ -267,12 +267,30 @@ public:
                 play(Sound::boot, now);
             }
             if (now - bootAt_ >= 450) {
-                go(cycle_.phase() == Phase::recovery ? Page::recovery : Page::home);
+                if (powerOn_ && cycle_.canStartOnPowerOn()) {
+                    powerOnAt_ = now;
+                    go(Page::powerOnWait);
+                } else {
+                    go(startupPage());
+                }
             }
         }
 
         dispatch(action, now, inputs);
-        if (deferredSave_ && page_ != Page::sound && page_ != Page::display) checkpoint_ = true;
+        if (page_ == Page::powerOnWait) {
+            const auto elapsed = now - powerOnAt_;
+            constexpr auto delayMs = powerOnCountdownSeconds * 1000;
+            if (elapsed < delayMs) {
+                ui_.updatePowerOnCountdown((delayMs - elapsed + 999) / 1000);
+            } else {
+                start(now, inputs, StartTrigger::powerOn);
+                if (page_ == Page::powerOnWait) ui_.updatePowerOnCountdown(0);
+            }
+        } else if (page_ == Page::lid && cycle_.waitingForLid() && watchdogReady_ && heatBudget) {
+            start(now, inputs, StartTrigger::lidClosed);
+        }
+        if (deferredSave_ && page_ != Page::sound && page_ != Page::display &&
+            page_ != Page::custom && page_ != Page::temperature && page_ != Page::spoolRotation) checkpoint_ = true;
         const bool rotating = testing || cycle_.outputs(now).motor;
         if (!rotating && journal_.needsPreparation() && now - prepareAt_ >= 5000) {
             prepareAt_ = now;
@@ -303,18 +321,14 @@ public:
             if (uart::takeMessagesChanged() && page_ == Page::uartMessages) showUartMessages();
         }
         if (page_ == Page::selfTest) ui_.updateTest(test_);
-        if (page_ == Page::graph) ui_.updateChart(selectedHistory(), cycle_.settings.fahrenheit);
-        const bool keepAwake = page_ == Page::boot || test_.active() || faultPage(page_) ||
+        if (page_ == Page::graph) ui_.updateChart(currentHistory_, cycle_.settings.fahrenheit);
+        const bool keepAwake = page_ == Page::boot || page_ == Page::powerOnWait || test_.active() || faultPage(page_) ||
                                (page_ == Page::faultLog && faultPage(logReturn_));
         screenIdle.update(now, sleepMinutes[cycle_.settings.displayTimeout], keepAwake);
         applyBacklight();
     }
 
 private:
-    const History& selectedHistory() const {
-        return previousGraph_ ? lastHistory_ : currentHistory_;
-    }
-
     void sampleChart(const Inputs& inputs) {
         const auto& values = sensors_.values();
         const auto elapsedSeconds = cycle_.totalSeconds() - cycle_.seconds();
@@ -329,8 +343,8 @@ private:
         });
     }
 
-    void finishHistory() {
-        if (currentHistory_.size()) lastHistory_ = currentHistory_;
+    Page startupPage() const {
+        return cycle_.phase() == Phase::recovery ? Page::recovery : Page::home;
     }
 
     static bool faultPage(Page page) {
@@ -347,9 +361,10 @@ private:
 
     void go(Page page) {
         page_ = page;
-        ui_.show(page_, cycle_, {&draft_, &faults_, &test_, &selectedHistory(), previousGraph_,
+        ui_.show(page_, cycle_, {&draft_, &faults_, &test_, &currentHistory_,
                                  editProfile_ < savedProfileCount && cycle_.settings.filaments[editProfile_].exists(),
-                                 logOffset_, namedProfiles_});
+                                 logOffset_, namedProfiles_, choosingPowerOn_ && page_ == Page::presets,
+                                 cycle_.settings.powerOnProfile == firstSavedProfile + editProfile_});
         if (page_ == Page::uartMessages) showUartMessages();
     }
 
@@ -435,33 +450,45 @@ private:
         board::restart();
     }
 
-    void start(std::uint32_t now, const Inputs& inputs) {
+    void start(std::uint32_t now, const Inputs& inputs, StartTrigger trigger = StartTrigger::manual) {
         if (test_.active()) return;
         const auto previous = cycle_;
-        const auto recovery = cycle_.phase() == Phase::recovery;
-        const auto returnPage = recovery ? Page::recovery : Page::home;
+        const auto returnPage = startupPage();
         if (!watchdogReady_) {
             alert(Page::controlUnavailable, returnPage);
             return;
         }
-        switch (cycle_.start(now, inputs)) {
+        const bool automatic = trigger != StartTrigger::manual;
+        switch (cycle_.start(now, inputs, trigger)) {
         case StartResult::unavailable: return;
-        case StartResult::closeLid: alert(Page::lid, returnPage); return;
+        case StartResult::finished:
+            hardware::publish(cycle_.outputs(now), now);
+            showFinished(now);
+            return;
+        case StartResult::closeLid:
+            if (!automatic) alert(Page::lid, returnPage);
+            return;
         case StartResult::tooHot: alert(Page::tooHot, returnPage); return;
-        case StartResult::waitingForSensors: alert(Page::waitForSensors, returnPage); return;
+        case StartResult::waitingForSensors:
+            if (!automatic) alert(Page::waitForSensors, returnPage);
+            return;
         case StartResult::started: break;
         }
         if (!save()) {
             cycle_ = previous;
+            if (trigger == StartTrigger::lidClosed) cycle_.acknowledge();
             alert(Page::storageError, returnPage);
             return;
         }
+        checkpoint_ = false;
+        deferredSave_ = false;
         saveAt_ = now;
         retrySave_ = false;
         const auto outputNow = board::milliseconds();
         hardware::publish(cycle_.outputs(outputNow), outputNow, true);
         go(Page::home);
-        if (previous.phase() == Phase::idle) {
+        if (previous.phase() == Phase::idle ||
+            (trigger == StartTrigger::powerOn && cycle_.settings.powerOnProfile != powerOnLast)) {
             currentHistory_.clear();
             chartClockSet_ = false;
             play(Sound::start, outputNow);
@@ -469,8 +496,15 @@ private:
         heatMonitor_.reset();
     }
 
+    void showFinished(std::uint32_t now) {
+        currentHistory_.clear();
+        checkpoint_ = true;
+        go(Page::finished);
+        play(Sound::finished, now);
+    }
+
     void stop(std::uint32_t now, bool chime = true) {
-        finishHistory();
+        currentHistory_.clear();
         const bool active = cycle_.cycleExists();
         cycle_.stop();
         hardware::publish(cycle_.outputs(now), now);
@@ -483,30 +517,22 @@ private:
         switch (page_) {
         case Page::start:
         case Page::recovery: start(now, inputs); break;
+        case Page::powerOnWait: go(startupPage()); break;
         case Page::stop: stop(now); break;
-        case Page::temperature:
-        case Page::custom:
-            applyCustom();
-            break;
         case Page::profileProgram:
-            storeNamed(now, Page::presets);
+            profileNameReturn_ = page_;
+            go(Page::profileName);
             break;
         case Page::profileLimit:
             go(Page::presets);
             break;
         case Page::deleteProfile:
-            if (editProfile_ < savedProfileCount) {
-                if (cycle_.settings.profile == firstSavedProfile + editProfile_) cycle_.selectProfile(0);
-                cycle_.settings.filaments[editProfile_] = {};
-                checkpoint_ = true;
-            }
+            cycle_.deleteProfile(editProfile_);
+            checkpoint_ = true;
             go(Page::presets);
             break;
         case Page::unlock:
-            if (!cycle_.cycleExists()) {
-                cycle_.settings.setHighTemperature(true);
-                checkpoint_ = true;
-            }
+            if (!cycle_.cycleExists()) cycle_.settings.setHighTemperature(true);
             go(Page::temperatureLimit);
             break;
         case Page::uartRestart: {
@@ -523,19 +549,14 @@ private:
             cycle_.restoreDefaults();
             faults_ = {};
             currentHistory_.clear();
-            lastHistory_.clear();
             if (playing_ != Sound::none) silence();
             hardware::publish(cycle_.outputs(now), now, true);
             checkpoint_ = true;
             go(Page::settings);
             break;
         case Page::lid:
-            if (cycle_.notice() == Notice::lid) {
-                cycle_.acknowledge();
-                go(Page::home);
-            } else {
-                go(alertReturn_);
-            }
+            if (cycle_.waitingForLid()) stop(now);
+            else go(alertReturn_);
             break;
         case Page::fault:
             if (cycle_.notice() == Notice::thermostat) {
@@ -558,12 +579,17 @@ private:
 
     void back(std::uint32_t now) {
         switch (page_) {
-        case Page::presets: go(presetReturn_); break;
+        case Page::presets:
+            choosingPowerOn_ = false;
+            go(presetReturn_);
+            break;
         case Page::temperature:
         case Page::custom: go(customReturn_); break;
-        case Page::profileName:
+        case Page::profileName: go(profileNameReturn_); break;
         case Page::profileLimit: go(Page::presets); break;
-        case Page::profileProgram:
+        case Page::profileProgram: go(Page::presets); break;
+        case Page::spoolRotation:
+        case Page::fanControl: go(Page::options); break;
         case Page::deleteProfile: go(Page::profileName); break;
         case Page::unlock: go(Page::temperatureLimit); break;
         case Page::temperatureLimit:
@@ -578,18 +604,20 @@ private:
         case Page::sound:
         case Page::experimental:
         case Page::display:
+        case Page::powerOnSettings:
         case Page::about:
         case Page::reset:
         case Page::units:
         case Page::diagnostics: go(Page::settings); break;
         case Page::recovery: stop(now); break;
+        case Page::powerOnWait: go(startupPage()); break;
         default: go(Page::home); break;
         }
     }
 
     Filament selectedProgram() const {
-        return {{}, cycle_.settings.targetCelsius(), cycle_.settings.durationSeconds() / 60,
-                cycle_.settings.humidityTarget(), cycle_.settings.minimumMinutes()};
+        const auto program = cycle_.settings.program();
+        return {{}, program.temperature, program.minutes, program.humidity, program.humidityHoldMinutes};
     }
 
     void restrictDraft() {
@@ -597,43 +625,52 @@ private:
         if (draft_.temperature > limit) draft_.temperature = limit;
     }
 
-    void applyCustom() {
+    bool applyDraft() {
+        if (!cycle_.optionsEditable()) return false;
         const auto selected = selectedProgram();
-        if (selected.temperature != draft_.temperature || selected.minutes != draft_.minutes ||
-            selected.humidity != draft_.humidity || selected.minimumMinutes != draft_.minimumMinutes) {
-            cycle_.selectCustom(draft_.temperature, draft_.minutes, draft_.humidity, draft_.minimumMinutes);
-            checkpoint_ = true;
-        }
-        go(customReturn_);
+        if (selected.temperature == draft_.temperature && selected.minutes == draft_.minutes &&
+            selected.humidity == draft_.humidity && selected.humidityHoldMinutes == draft_.humidityHoldMinutes) return false;
+        cycle_.selectCustom(draft_.temperature, draft_.minutes, draft_.humidity, draft_.humidityHoldMinutes);
+        return true;
+    }
+
+    void deferSave(std::uint32_t now) {
+        settingsChangedAt_ = now;
+        deferredSave_ = true;
+    }
+
+    void updateProgram(std::uint32_t now) {
+        if ((page_ == Page::custom || page_ == Page::temperature) && applyDraft()) deferSave(now);
+        ui_.updateCustom(draft_, cycle_.settings.fahrenheit);
     }
 
     void editNamed(unsigned index) {
-        if (cycle_.phase() != Phase::idle || !cycle_.settings.filaments[index].exists()) return;
+        if (!cycle_.optionsEditable() || !cycle_.settings.filaments[index].exists()) return;
         editProfile_ = index;
         draft_ = cycle_.settings.filaments[index];
         humidityDraft_ = draft_.humidity ? draft_.humidity : 20;
         restrictDraft();
-        go(Page::profileName);
+        go(Page::profileProgram);
     }
 
     void saveCurrentProfile() {
-        if (page_ != Page::presets || cycle_.phase() != Phase::idle) return;
+        if (!cycle_.optionsEditable() || page_ != Page::presets || !namedProfiles_ || choosingPowerOn_) return;
         for (unsigned i = 0; i < savedProfileCount; ++i) {
             if (cycle_.settings.filaments[i].exists()) continue;
             editProfile_ = i;
+            profileNameReturn_ = Page::presets;
             draft_ = selectedProgram();
             go(Page::profileName);
             return;
         }
-        namedProfiles_ = true;
         go(Page::profileLimit);
     }
 
-    void storeNamed(std::uint32_t now, Page next) {
-        const auto previous = cycle_.settings;
+    void storeNamed(std::uint32_t now) {
+        const auto previous = cycle_;
         if (!cycle_.saveProfile(editProfile_, draft_)) return;
         if (!save()) {
-            cycle_.settings = previous;
+            cycle_ = previous;
             alert(Page::storageError, page_);
             return;
         }
@@ -642,7 +679,7 @@ private:
         deferredSave_ = false;
         saveAt_ = now;
         namedProfiles_ = true;
-        go(next);
+        go(Page::presets);
     }
 
     void continueProfile(std::uint32_t now) {
@@ -651,11 +688,21 @@ private:
         while (*name == ' ') ++name;
         auto length = std::strlen(name);
         while (length && name[length - 1] == ' ') --length;
-        if (!length) return;
+        if (!length) {
+            ui_.showMissingProfileName();
+            return;
+        }
         std::memset(draft_.name, 0, sizeof draft_.name);
         std::memcpy(draft_.name, name, length <= profileNameLength ? length : profileNameLength);
-        if (cycle_.settings.filaments[editProfile_].exists()) go(Page::profileProgram);
-        else storeNamed(now, presetReturn_);
+        storeNamed(now);
+    }
+
+    void changePowerOnProfile(unsigned profile) {
+        const bool changed = cycle_.settings.powerOnProfile != profile;
+        if (!cycle_.settings.setPowerOnProfile(profile)) return;
+        if (changed) checkpoint_ = true;
+        choosingPowerOn_ = false;
+        go(Page::powerOnSettings);
     }
 
     void startTest(TestItem item, std::uint32_t now) {
@@ -690,6 +737,10 @@ private:
         const auto test = static_cast<unsigned>(Action::testBase);
         if (index >= first && index - first < firstSavedProfile + savedProfileCount) {
             if (page_ != Page::presets) return;
+            if (choosingPowerOn_) {
+                changePowerOnProfile(index - first);
+                return;
+            }
             const auto previous = cycle_.settings.profile;
             cycle_.selectProfile(index - first);
             if (cycle_.settings.profile != previous) {
@@ -711,7 +762,19 @@ private:
         case Action::home: go(Page::home); break;
         case Action::options: go(Page::options); break;
         case Action::settings: go(Page::settings); break;
+        case Action::powerOnSettings: go(Page::powerOnSettings); break;
+        case Action::powerOnOff: changePowerOnProfile(powerOnOff); break;
+        case Action::powerOnLast: changePowerOnProfile(powerOnLast); break;
+        case Action::choosePowerOnProfile:
+            choosingPowerOn_ = true;
+            presetReturn_ = Page::powerOnSettings;
+            namedProfiles_ = cycle_.settings.powerOnProfile >= firstSavedProfile &&
+                             cycle_.settings.hasProfile(cycle_.settings.powerOnProfile);
+            go(Page::presets);
+            break;
         case Action::presets:
+            if (!cycle_.optionsEditable()) break;
+            choosingPowerOn_ = false;
             presetReturn_ = page_;
             namedProfiles_ = cycle_.settings.named();
             go(Page::presets);
@@ -725,7 +788,7 @@ private:
             break;
         case Action::editTemperature:
         case Action::editCustom:
-            if (cycle_.phase() == Phase::idle) {
+            if (cycle_.optionsEditable()) {
                 customReturn_ = page_;
                 draft_ = selectedProgram();
                 humidityDraft_ = draft_.humidity ? draft_.humidity : 20;
@@ -737,33 +800,39 @@ private:
         case Action::deleteProfile: go(Page::deleteProfile); break;
         case Action::setTemperature:
             draft_.temperature = customTemperatureMin + ui_.sliderValue() * customTemperatureStep;
-            ui_.updateCustom(draft_, cycle_.settings.fahrenheit);
+            updateProgram(now);
             break;
         case Action::setTime:
             draft_.minutes = ui_.sliderValue() * customTimeStepMinutes;
-            if (draft_.minimumMinutes >= draft_.minutes) draft_.minimumMinutes = 0;
-            ui_.updateCustom(draft_, cycle_.settings.fahrenheit);
+            if (draft_.humidityHoldMinutes >= draft_.minutes) {
+                draft_.humidityHoldMinutes = draft_.minutes - customTimeStepMinutes;
+            }
+            updateProgram(now);
             break;
-        case Action::setMinimum:
-            draft_.minimumMinutes = ui_.sliderValue() * customTimeStepMinutes;
-            ui_.updateCustom(draft_, cycle_.settings.fahrenheit);
+        case Action::setHumidityHold:
+            draft_.humidityHoldMinutes = ui_.sliderValue() * customTimeStepMinutes;
+            updateProgram(now);
             break;
         case Action::setHumidity:
             draft_.humidity = humidityDraft_ = ui_.sliderValue();
-            ui_.updateCustom(draft_, cycle_.settings.fahrenheit);
+            updateProgram(now);
             break;
         case Action::timedMode:
         case Action::humidityMode: {
             const auto humidity = action == Action::timedMode ? 0u : humidityDraft_;
             if (humidity != draft_.humidity) {
                 draft_.humidity = humidity;
-                if (!humidity) draft_.minimumMinutes = 0;
+                if (!humidity) draft_.humidityHoldMinutes = 0;
+                if (page_ == Page::custom && applyDraft()) deferSave(now);
                 go(page_);
             }
             break;
         }
         case Action::back: back(now); break;
-        case Action::start: go(Page::start); break;
+        case Action::start:
+            if (cycle_.settings.filamentReminder) go(Page::start);
+            else start(now, inputs);
+            break;
         case Action::pause:
             cycle_.pause(now);
             hardware::publish(cycle_.outputs(now), now);
@@ -781,13 +850,42 @@ private:
             go(Page::settings);
             break;
         case Action::rotate:
-            if (cycle_.cycleExists()) break;
-            cycle_.settings.nextRotation();
-            checkpoint_ = true;
+            if (cycle_.optionsEditable()) go(Page::spoolRotation);
+            break;
+        case Action::rotationOff:
+        case Action::rotationContinuous:
+        case Action::rotationInterval: {
+            if (!cycle_.optionsEditable() || page_ != Page::spoolRotation) break;
+            const auto mode = action == Action::rotationOff ? Rotation::off :
+                              (action == Action::rotationContinuous ? Rotation::continuous : Rotation::interval);
+            if (mode != cycle_.settings.rotation) {
+                cycle_.settings.rotation = mode;
+                checkpoint_ = true;
+                go(Page::spoolRotation);
+            }
+            break;
+        }
+        case Action::rotationSpeed:
+        case Action::rotationRuns:
+            if (!cycle_.optionsEditable() || page_ != Page::spoolRotation) break;
+            if (action == Action::rotationSpeed) {
+                cycle_.settings.rotationSpeed = minRotationSpeed + ui_.sliderValue() * rotationSpeedStep;
+            } else {
+                cycle_.settings.rotationRuns = ui_.sliderValue();
+            }
+            deferSave(now);
             break;
         case Action::lid:
+            if (cycle_.cycleExists()) break;
             cycle_.settings.lidDetection = !cycle_.settings.lidDetection;
             checkpoint_ = true;
+            break;
+        case Action::filamentReminder:
+            cycle_.settings.filamentReminder = !cycle_.settings.filamentReminder;
+            checkpoint_ = true;
+            break;
+        case Action::fanControl:
+            if (cycle_.manualFanAvailable()) go(Page::fanControl);
             break;
         case Action::manualFan: cycle_.setManualFan(ui_.sliderValue(), inputs.lidOpen); break;
         case Action::sound: go(Page::sound); break;
@@ -803,15 +901,13 @@ private:
         case Action::volume:
             cycle_.settings.volume = ui_.sliderValue() * 10;
             if (!cycle_.settings.volume && playing_ != Sound::none) silence();
-            settingsChangedAt_ = now;
-            deferredSave_ = true;
+            deferSave(now);
             ui_.updateVolume(cycle_.settings.volume);
             break;
         case Action::display: go(Page::display); break;
         case Action::displayTimeout:
             cycle_.settings.displayTimeout = ui_.sliderValue();
-            settingsChangedAt_ = now;
-            deferredSave_ = true;
+            deferSave(now);
             break;
         case Action::experimental: go(Page::experimental); break;
         case Action::temperatureLimit: go(Page::temperatureLimit); break;
@@ -820,7 +916,6 @@ private:
         case Action::changeLimit:
             if (!cycle_.cycleExists() && cycle_.settings.highTemperature) {
                 cycle_.settings.setHighTemperature(false);
-                checkpoint_ = true;
                 go(Page::temperatureLimit);
             } else if (!cycle_.cycleExists()) {
                 go(Page::unlock);
@@ -851,16 +946,12 @@ private:
         case Action::coolFan:
             if (cycle_.notice() == Notice::thermostat) {
                 stop(now, false);
-                go(Page::options);
+                go(Page::fanControl);
             }
             break;
         case Action::graph:
+            if (!cycle_.cycleExists()) break;
             graphReturn_ = page_;
-            previousGraph_ = !cycle_.cycleExists();
-            go(Page::graph);
-            break;
-        case Action::previousGraph:
-            previousGraph_ = !previousGraph_;
             go(Page::graph);
             break;
         case Action::about: go(Page::about); break;
@@ -876,30 +967,32 @@ private:
     Cycle cycle_;
     FaultHistory faults_;
     const bool watchdogReady_;
+    const bool powerOn_;
     HeatMonitor heatMonitor_;
     SelfTest test_;
     History currentHistory_;
-    History lastHistory_;
     HeatControl heater_;
     Ui ui_;
     Page page_ = Page::boot;
     Page presetReturn_ = Page::home;
     Page alertReturn_ = Page::home;
     Page customReturn_ = Page::home;
+    Page profileNameReturn_ = Page::presets;
     Page logReturn_ = Page::settings;
     Page graphReturn_ = Page::diagnostics;
     Filament draft_{};
     unsigned editProfile_ = savedProfileCount;
     unsigned humidityDraft_ = 20;
     bool namedProfiles_ = false;
+    bool choosingPowerOn_ = false;
     unsigned logOffset_ = 0;
     unsigned chartOrigin_ = 0;
-    bool previousGraph_ = false;
     bool chartClockSet_ = false;
     Sound playing_ = Sound::none;
     Melody melody_{};
     unsigned noteIndex_ = 0;
     std::uint32_t bootAt_ = 0;
+    std::uint32_t powerOnAt_ = 0;
     std::uint32_t noteAt_ = 0;
     std::uint32_t saveAt_ = 0;
     std::uint32_t prepareAt_ = 0;
@@ -933,16 +1026,17 @@ extern "C" void runFirmware() {
     hardware::initialize();
     hal::buzzer::initialize();
     board::initializeDisplay();
-    board::I2cBus touchBus(board::I2cPort::touch);
+    board::I2cBus touchBus(6, 7);
     board::Touchscreen touchscreen(touchBus);
-    board::I2cBus chamberBus(board::I2cPort::chamber);
+    board::I2cBus chamberBus(10, 11);
     HumiditySensor chamber(chamberBus, board::milliseconds());
     Sensors sensors(chamber);
 
     initializeLvgl(touchscreen);
+    const bool powerOn = board::takePowerOnReset();
     const bool watchdogReady = board::startWatchdog();
     if (startUart) uart::initialize();
-    Application app(journal, saved, sensors, watchdogReady);
+    Application app(journal, saved, sensors, watchdogReady, powerOn);
     for (;;) {
         app.update();
         lv_timer_handler();

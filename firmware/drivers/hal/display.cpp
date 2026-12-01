@@ -35,28 +35,30 @@ void sendSequence(const panel::Step (&steps)[length]) {
     }
 }
 
-std::uint16_t readPanelId() {
-    lcdCommand = 0xd3;
-    for (unsigned count = 0; count < 2; ++count) {
+std::uint32_t readIdBytes(unsigned dummyReads) {
+    for (unsigned count = 0; count < dummyReads; ++count) {
         [[maybe_unused]] const auto discarded = lcdData;
     }
-    auto high = lcdData & 0xffu;
-    auto low = lcdData & 0xffu;
-    if ((high | low) == 0) {
-        lcdCommand = 4;
-        delayMicroseconds(10);
-        for (unsigned count = 0; count < 6; ++count) {
-            [[maybe_unused]] const auto discarded = lcdData;
-        }
-        high = lcdData & 0xffu;
-        low = lcdData & 0xffu;
+    const std::uint32_t high = lcdData;
+    const auto low = lcdData & 0xffu;
+    return (high << 8) | low;
+}
+
+std::uint32_t readPanelId() {
+    lcdCommand = 0xd3;
+    const auto id = readIdBytes(2);
+    if (id != 0) {
+        return id;
     }
-    return static_cast<std::uint16_t>((high << 8) | low);
+
+    lcdCommand = 0x04;
+    delayMicroseconds(10);
+    return readIdBytes(5);
 }
 
 }  // namespace
 
-std::uint16_t initializeDisplay() {
+void initializeDisplay() {
     reg(rcu + 0x14) |= 1u << 8;
     reg(rcu + 0x18) |= (1u << 5) | (1u << 6);
 
@@ -87,17 +89,17 @@ std::uint16_t initializeDisplay() {
     delay(120);
 
     const auto id = readPanelId();
-    if (id == 0x7796) {
-        sendSequence(panel::st7796);
-    } else if (id == 0x9488) {
+    if (id == 0x9488) {
         sendSequence(panel::ili9488);
+    } else if (id == 0x00ff) {
+        sendSequence(panel::id00ff);
     } else {
-        sendSequence(panel::fallback);
+        // Keep the existing ST7796 initialization if the panel ID cannot be identified.
+        sendSequence(panel::st7796);
     }
 
     fill(0, 0, screenWidth, screenHeight, 0);
     setBacklight(true);
-    return id;
 }
 
 void setBacklight(bool enabled) {

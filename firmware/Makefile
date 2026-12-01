@@ -1,9 +1,13 @@
 CROSS ?= arm-none-eabi-
 HOST_CC ?= cc
 HOST_CXX ?= c++
+TOUCH_I2C_ADDRESS ?=
 BUILD ?= build
-TARGET := $(BUILD)/h1ht-beta-0.18
-PACKAGE ?= $(BUILD)/ELEGOO_H1_HT_Beta_0.18.zip
+ifneq ($(TOUCH_I2C_ADDRESS),)
+override BUILD := $(BUILD)/touch-$(TOUCH_I2C_ADDRESS)
+endif
+TARGET := $(BUILD)/h1ht-beta-0.19
+PACKAGE ?= $(BUILD)/ELEGOO_H1_HT_Beta_0.19.zip
 LVGL_DIR ?= ../lvgl
 NEWLIB_SYSROOT ?=
 REFERENCE := drivers
@@ -41,6 +45,10 @@ $(BUILD)/app/%.o: %.cpp | check-lvgl
 $(BUILD)/hal/%.o: $(REFERENCE)/%.cpp
 	@mkdir -p $(@D)
 	$(CROSS)g++ $(ARM_CPP) -MMD -MP -c $< -o $@
+
+ifneq ($(TOUCH_I2C_ADDRESS),)
+$(BUILD)/hal/hal/touchscreen.o: private ARM_CPP += -DH1_TOUCH_I2C_ADDRESS=$(TOUCH_I2C_ADDRESS)
+endif
 
 $(BUILD)/lvgl/%.o: $(LVGL_DIR)/%.c | check-lvgl
 	@mkdir -p $(@D)

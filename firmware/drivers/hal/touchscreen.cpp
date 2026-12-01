@@ -11,22 +11,29 @@ Touchscreen::Touchscreen(I2cBus& bus) : bus_(bus) {
     pinWrite(gpioB, 12, true);
     delay(200);
 
+#ifdef H1_TOUCH_I2C_ADDRESS
+    constexpr auto address = H1_TOUCH_I2C_ADDRESS;
+    constexpr auto kind = static_cast<TouchKind>(address);
+    static_assert(address == static_cast<std::uint8_t>(kind)
+        && (kind == TouchKind::ft || kind == TouchKind::goodix
+            || kind == TouchKind::hynitron || kind == TouchKind::cst),
+        "TOUCH_I2C_ADDRESS must be a supported 7-bit address: 0x38, 0x5d, 0x5a or 0x15");
+    kind_ = kind;
+#else
     std::uint8_t id[4]{};
     const std::uint8_t ftId[]{0xa8};
     const std::uint8_t goodixId[]{0x81, 0x40};
     if (exchange(0x38, ftId, 1, id, 1) && id[0] == 0x11) {
         kind_ = TouchKind::ft;
-    }
-    if (exchange(0x5d, goodixId, 2, id, 4)
+    } else if (exchange(0x5d, goodixId, 2, id, 4)
         && id[0] == '9' && id[1] == '1' && id[2] == '1') {
         kind_ = TouchKind::goodix;
-    }
-    if (bus_.read(0x5a, id, 1)) {
+    } else if (bus_.read(0x5a, id, 1)) {
         kind_ = TouchKind::hynitron;
-    }
-    if (bus_.read(0x15, id, 1)) {
+    } else if (bus_.read(0x15, id, 1)) {
         kind_ = TouchKind::cst;
     }
+#endif
 }
 
 bool Touchscreen::exchange(std::uint8_t address, const std::uint8_t* regAddress, std::size_t regSize,

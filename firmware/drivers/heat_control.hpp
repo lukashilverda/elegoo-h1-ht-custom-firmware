@@ -14,6 +14,7 @@ public:
 
 private:
     enum class Phase { idle, warmup, soak, heating, cooling };
+    unsigned target_ = 0;
     bool chamberHold_ = false;
     Phase phase_ = Phase::idle;
     std::uint32_t soakStarted_ = 0;

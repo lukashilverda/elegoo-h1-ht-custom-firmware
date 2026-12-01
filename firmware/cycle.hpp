@@ -30,6 +30,9 @@ inline constexpr unsigned regularTemperatureLimit = 85;
 inline constexpr unsigned savedProfileCount = 8;
 inline constexpr unsigned profileNameLength = 16;
 inline constexpr unsigned firstSavedProfile = customProfile + 1;
+inline constexpr unsigned powerOnOff = 0xff;
+inline constexpr unsigned powerOnLast = 0xfe;
+inline constexpr unsigned powerOnCountdownSeconds = 10;
 inline constexpr unsigned maxTimedSeconds = UINT32_MAX / 1000 - 1;
 inline constexpr std::array<unsigned, 5> sleepMinutes{0, 1, 5, 15, 30};
 inline constexpr unsigned soundBoot = 1, soundStart = 2, soundStop = 4, soundError = 8;
@@ -40,31 +43,53 @@ struct Filament {
     unsigned temperature = customTemperatureDefault;
     unsigned minutes = customTimeDefaultMinutes;
     unsigned humidity = 0;
-    unsigned minimumMinutes = 0;
+    unsigned humidityHoldMinutes = 0;
 
     bool exists() const { return name[0] != 0; }
     bool valid() const;
 };
 
+struct DryingProgram {
+    unsigned temperature = 0;
+    unsigned minutes = 0;
+    unsigned humidity = 0;
+    unsigned humidityHoldMinutes = 0;
+    unsigned profile = powerOnOff;
+
+    bool matches(const DryingProgram& other) const {
+        return temperature == other.temperature && minutes == other.minutes &&
+               humidity == other.humidity && humidityHoldMinutes == other.humidityHoldMinutes;
+    }
+};
+
 enum class Rotation { off, interval, continuous };
+inline constexpr unsigned minRotationSpeed = 50;
+inline constexpr unsigned maxRotationSpeed = 100;
+inline constexpr unsigned rotationSpeedStep = 25;
+inline constexpr unsigned defaultRotationRuns = 2;
+inline constexpr unsigned maxRotationRuns = 5;
 
 struct Settings {
     unsigned profile = 0;
     bool fahrenheit = false;
     Rotation rotation = Rotation::interval;
-    void nextRotation();
     bool lidDetection = true;
     unsigned soundMask = allSounds;
     unsigned customTemperature = customTemperatureDefault;
     unsigned customMinutes = customTimeDefaultMinutes;
 
     unsigned customHumidity = 0;
-    unsigned customMinimumMinutes = 0;
+    unsigned customHumidityHoldMinutes = 0;
     unsigned volume = 100;
     unsigned displayTimeout = 0;
     bool highTemperature = false;
     std::array<Filament, savedProfileCount> filaments{};
     bool uartEnabled = false;
+    bool filamentReminder = true;
+    unsigned powerOnProfile = powerOnOff;
+    DryingProgram lastProgram{};
+    unsigned rotationSpeed = maxRotationSpeed;
+    unsigned rotationRuns = defaultRotationRuns;
 
     bool custom() const { return profile == customProfile; }
     bool named() const { return profile >= firstSavedProfile; }
@@ -73,7 +98,10 @@ struct Settings {
     unsigned targetCelsius() const;
     unsigned durationSeconds() const;
     unsigned humidityTarget() const;
-    unsigned minimumMinutes() const;
+    unsigned humidityHoldMinutes() const;
+    DryingProgram program() const;
+    bool hasProfile(unsigned index) const;
+    bool setPowerOnProfile(unsigned index);
     bool customValid() const;
     bool valid() const;
     void setHighTemperature(bool enabled);
@@ -85,6 +113,7 @@ struct SavedCycle {
     unsigned seconds = 0;
     unsigned totalSeconds = 0;
     unsigned effectiveSeconds = 0;
+    bool powerOnBlocked = false;
 };
 
 struct Inputs {
@@ -104,7 +133,8 @@ struct Inputs {
 enum class Phase { idle, warmStart, drying, paused, recovery, finished };
 enum class Notice { none, lid, humidity, thermistor, fan, exhaust, inlet, heatTimeout, overTemperature, thermostat, storage, controller };
 enum class Completion { time, humidity, humidityTimeLimit };
-enum class StartResult { started, waitingForSensors, closeLid, tooHot, unavailable };
+enum class StartResult { started, finished, waitingForSensors, closeLid, tooHot, unavailable };
+enum class StartTrigger { manual, powerOn, lidClosed };
 
 struct Outputs {
     VentTarget vents;
@@ -114,21 +144,26 @@ struct Outputs {
     std::uint8_t manualDuty;
     std::uint8_t ventMask = 3;
     bool diagnosticHeat = false;
+    std::uint8_t motorSpeed = maxRotationSpeed;
 };
 
 class Cycle {
 public:
     explicit Cycle(SavedCycle saved = {});
     void update(std::uint32_t now, const Inputs& inputs);
-    StartResult start(std::uint32_t now, const Inputs& inputs);
+    StartResult start(std::uint32_t now, const Inputs& inputs, StartTrigger trigger = StartTrigger::manual);
+    bool canStartOnPowerOn() const;
+    unsigned powerOnProgramProfile() const;
+    bool waitingForLid() const { return phase_ == Phase::paused && notice_ == Notice::lid; }
     void pause(std::uint32_t now);
     void stop();
     void acknowledge();
     void restoreDefaults();
     void setManualFan(unsigned percent, bool lidOpen);
     void selectProfile(unsigned profile);
+    void deleteProfile(unsigned slot);
     bool saveProfile(unsigned slot, const Filament& filament);
-    void selectCustom(unsigned temperature, unsigned minutes, unsigned humidity = 0, unsigned minimumMinutes = 0);
+    void selectCustom(unsigned temperature, unsigned minutes, unsigned humidity = 0, unsigned humidityHoldMinutes = 0);
     void thermostatFault(std::uint32_t now);
     unsigned totalSeconds() const { return totalSeconds_; }
     unsigned effectiveSeconds() const { return effectiveMs_ / 1000; }
@@ -139,24 +174,31 @@ public:
     Notice notice() const { return notice_; }
     bool running() const { return phase_ == Phase::drying || phase_ == Phase::warmStart; }
     bool cycleExists() const { return running() || phase_ == Phase::paused || phase_ == Phase::recovery; }
-    bool manualFanAvailable() const {
+    bool optionsEditable() const {
         return phase_ == Phase::idle || (phase_ == Phase::paused && notice_ == Notice::none);
     }
+    bool manualFanAvailable() const { return optionsEditable(); }
     unsigned manualFanDuty() const { return manualFan_; }
     unsigned seconds() const;
     Outputs outputs(std::uint32_t now) const;
     SavedCycle snapshot() const;
 
 private:
+    bool shouldReportOverTemperature(const Inputs& inputs) const {
+        return inputs.overTemperature && !settings.highTemperature;
+    }
     void advance(std::uint32_t now);
     void suspend(std::uint32_t now, Notice reason);
     void finish(Completion completion);
+    void adjustPausedProgram(const DryingProgram& previous);
+    void selectPowerOnProgram();
 
     Phase phase_ = Phase::idle;
     Notice notice_ = Notice::none;
     VentTarget vents_ = VentTarget::hold;
     unsigned remainingMs_ = 0;
     unsigned totalSeconds_ = 0;
+    unsigned elapsedAtPauseMs_ = 0;
     Completion completion_ = Completion::time;
     void trackExposure(unsigned elapsed, const Inputs& inputs, int target);
     unsigned effectiveMs_ = 0;
@@ -173,6 +215,7 @@ private:
     std::uint32_t warmThermistorAt_ = 0;
     bool sawFanPulse_ = false;
     bool pendingVentClose_ = false;
+    bool powerOnBlocked_ = false;
     std::uint8_t manualFan_ = 0;
 };
 

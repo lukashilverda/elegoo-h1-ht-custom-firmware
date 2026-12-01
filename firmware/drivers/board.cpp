@@ -182,6 +182,16 @@ std::uint32_t coreClockHz() {
     for (;;) asm volatile("nop");
 }
 
+bool takePowerOnReset() {
+    // RCU_RSTSCK keeps the reset flags set until RSTFC is written.
+    constexpr auto resetStatus = rcu + 0x24;
+    constexpr std::uint32_t powerOn = 1u << 27;
+    constexpr std::uint32_t internalReset = 0xfu << 28;
+    const auto status = reg(resetStatus);
+    reg(resetStatus) = (status & 1u) | (1u << 24); // Preserve IRC40KEN.
+    return (status & (powerOn | internalReset)) == powerOn;
+}
+
 bool startWatchdog() {
     constexpr auto watchdog = 0x40003000u;
     reg(rcu + 0x24) |= 1u;

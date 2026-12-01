@@ -8,7 +8,7 @@ void setEnabled(bool enabled);
 void setDirectionHigh(bool high);
 void setStepHigh(bool high);
 // Request the timed pulse train. Called with interrupts masked or from SysTick.
-void setRotating(bool rotating);
+void setRotating(bool rotating, unsigned speedPercent);
 void emergencyStop();
 
 }  // namespace h1::hal::stepper

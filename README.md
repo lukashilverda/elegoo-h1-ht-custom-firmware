@@ -5,27 +5,31 @@ Full replacement firmware for the **ELEGOO H1 HT filament dryer**. Run the dryer
 **[Install the firmware](#install) · [Explore the features](#what-you-can-do) · [Build from source](#build-from-source) · [Join the community](#join-the-community)**
 
 <p align="center">
-  <img src="docs/screenshots/home-drying.png" width="480" alt="Home during a humidity-controlled drying cycle, showing heater temperature, humidity target, time remaining, and the selected filament">
+  <img src="docs/images/home-drying.png" width="480" alt="Beta 0.19 Home during a PETG-CF drying cycle with humidity control">
 </p>
 
 ## What you can do
 
-- **Dry by time or humidity.** Set a duration or combine a humidity target with a minimum time at chamber temperature and a maximum run time. Pause or resume a cycle from the touchscreen.
-- **Save your filament settings.** Choose from 12 built-in presets or use **Save current profile** to store the active temperature, duration and optional humidity target. Keep up to eight named profiles and adjust temperature quickly from Home.
-- **See how a cycle is going.** Track chamber temperature, heater temperature and relative humidity for the current or previous session. A saved cycle can be resumed after a restart.
-- **Control the dryer from the touchscreen.** Choose continuous, interval or disabled spool rotation in **Drying options**. Adjust lid detection, manual fan speed, screen timeout and sounds.
+These controls are available in the Beta 0.19 source build. Beta 0.19 uses GPIO-driven I²C for the touchscreen and chamber sensor following a report of an unresponsive touchscreen in Beta 0.18.
+
+- **Dry by time or humidity.** In humidity mode, set a target and a maximum run time, then choose **Time near goal** in 30-minute steps. For a target of 20% RH and a hold time of two hours, drying ends early after two continuous hours at 22% RH or lower. A reading above that range, an interruption or a restart resets the humidity timer. **No early stop** runs until the maximum duration. With lid detection enabled, opening the lid pauses drying and closing it resumes the remaining time. After upgrading, existing profiles keep their humidity target and maximum duration. Set **Time near goal** to enable early stop.
+- **Save your filament settings.** **Temperature** and **Time** save changes automatically. Open **Filament → My profiles → Save current as preset** to name and keep that program. Pause a drying cycle to edit its options, including the manual fan. Changing the total time counts the time already spent drying.
+- **Start drying at power-on.** In **Settings → Start on power-on**, choose a startup preset to run from the beginning, or **Continue last program** to resume an interrupted cycle or repeat your last run. The dryer shows the program name and a ten-second countdown with a **Cancel** button. Automatic startup is off by default and waits for a closed lid and valid sensor readings. A saved cycle that was paused manually or by a fault requires a manual start.
+- **See how a cycle is going.** Track chamber temperature, heater temperature and relative humidity during the active cycle. A saved cycle can be resumed from the touchscreen after a restart.
+- **Control the dryer from the touchscreen.** Under **Options → Spool rotation**, choose **Off**, **Continuous** at 50%, 75% or 100% speed, or **Interval** with one to five one-minute runs per ten minutes. The same page has **Secure filament reminder**. Set manual fan speed under **Options** and lid detection, screen timeout and sounds under **Settings**.
+- **Temporarily unlock a higher drying temperature.** Under **Settings → Experimental → Maximum drying temperature**, unlock up to 100 °C. P02 is suppressed while unlocked, and heating switches off when either temperature sensor reaches 100 °C. Restarting restores the 85 °C limit and P02.
 - **Troubleshoot on the device.** Check live sensor readings, run component tests and review a persistent error log.
 
 <p align="center">
-  <img src="docs/screenshots/filament-my-profiles.png" width="320" alt="Two-column view of saved filament profiles with a checkmark on the selected profile">
-  <img src="docs/screenshots/humidity-drying.png" width="320" alt="Humidity drying settings with a maximum duration and target relative humidity">
+  <img src="docs/images/profile.png" width="320" alt="Two-column view of saved filament profiles with a checkmark on the selected profile">
+  <img src="docs/images/humidity-drying.png" width="320" alt="Humidity drying settings with a six-hour maximum, a 20% RH target and a two-hour hold">
   <br>
-  <img src="docs/screenshots/drying-graph.png" width="320" alt="Drying graph with separate traces for chamber temperature, heater temperature and relative humidity">
-  <img src="docs/screenshots/diagnostics.png" width="320" alt="Live sensor readings and controls for the full self-test and individual component tests">
-  <br><sub>Beta 0.17 touchscreen previews with example readings.</sub>
+  <img src="docs/images/drying-graph.png" width="320" alt="Drying graph with separate traces for chamber temperature, heater temperature and relative humidity">
+  <img src="docs/images/diagnostics.png" width="320" alt="Live sensor readings and controls for the full self-test and individual component tests">
+  <br><sub>Beta 0.19 touchscreen previews with example readings.</sub>
 </p>
 
-[Browse all screenshots](docs/screenshots/) · [Beta 0.18 drying controls](docs/beta-0.18.md) · [Beta 0.17 notes](docs/beta-0.17.md)
+[Browse Beta 0.19 screenshots](docs/images/) · [Beta 0.18 notes](docs/beta-0.18.md) · [Beta 0.17 notes](docs/beta-0.17.md)
 
 **Experimental UART** streams temperature, humidity and dryer status to a serial terminal. Enable it under **Settings → Experimental → UART**, confirm the restart and connect at **9600 baud, 8N1**. [Wiring, telemetry fields and messages](docs/uart-experiment.md)
 
@@ -37,9 +41,9 @@ The firmware is in beta. Physical validation of heating, fault handling and reco
 
 1. First update the dryer to the official firmware **v1.2.5**. Download the [official v1.2.5 firmware ZIP](https://wiki.elegoo.com/h1-ht/h1_ht_dryer_mcu_elegoo_spa001__v1.2.5.zip), prepare a FAT32 microSD card with the files from the ZIP, then follow [ELEGOO’s firmware update guide](https://wiki.elegoo.com/en/filament-dryer/h1-ht/firmware-update-guide). Unplug the dryer before opening the bottom cover.
 2. After the official update, check **Settings → About** and confirm the firmware version is **v1.2.5** before continuing.
-3. Download the [Beta 0.18 microSD update ZIP](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/raw/refs/heads/main/downloads/ELEGOO_H1_HT_Beta_0.18.zip). It includes UART, hardware I²C and continuous spool rotation. [Version notes and SHA-256 checksum](docs/beta-0.18.md)
+3. For Beta 0.19, [build the microSD update ZIP from source](#build-from-source). The repository also contains the [Beta 0.18 update ZIP](downloads/ELEGOO_H1_HT_Beta_0.18.zip). [Beta 0.18 notes and checksum](docs/beta-0.18.md)
 4. Extract `ELEGOO_DryerBox.bin` from the custom ZIP to the root of an empty FAT32 microSD card. This is the only file needed for the custom update. Follow the same update guide to install it.
-5. After restarting, check that **Settings → About** shows **Beta 0.18**. To turn the spool throughout drying, select **Drying options → Spool rotation → Continuous** before starting. Stay with the dryer during your first test cycle.
+5. After restarting, check that **Settings → About** shows the beta version you installed. To turn the spool throughout drying, select **Options → Spool rotation → Continuous** before starting. Stay with the dryer during your first test cycle.
 
 ### Return to factory firmware
 
@@ -73,12 +77,20 @@ make preview
 make package
 ```
 
-The update package is written to `firmware/build/ELEGOO_H1_HT_Beta_0.18.zip`. `make test` runs the cycle and journal tests and only needs the host tools. `make preview` writes framebuffer screenshots to `firmware/build/`.
+The update package is written to `firmware/build/ELEGOO_H1_HT_Beta_0.19.zip`. `make test` runs the cycle and journal tests and only needs the host tools. `make preview` runs the LVGL interface on the host and writes PPM screenshots to `firmware/build/`.
 
 Set `LVGL_DIR` on the Make command line if LVGL is installed elsewhere. Use `NEWLIB_SYSROOT` if your newlib headers and libraries are installed in a separate sysroot.
+
+If you know the touchscreen's 7-bit I²C address, build with `make package TOUCH_I2C_ADDRESS=0x15`, substituting your board's address. The supported addresses are `0x15`, `0x38`, `0x5a` and `0x5d`. The firmware uses that controller directly after reset, and the package goes in `build/touch-<address>/`. Standard builds detect the controller at startup.
+
+The LCD driver reads the panel ID over the parallel bus at startup. It supports ST7796, ILI9488 and the factory initialization sequence for ID `0x00FF`. If the ID is unrecognized, the driver uses the ST7796 sequence. The GPIO I²C driver recovers a stuck bus and reports a failed transaction if the bus cannot complete its STOP condition.
 
 With Unicorn 2.1.4 installed, run the register tests from `firmware/`.
 
 ```sh
-python3 hardware_test.py build/h1ht-beta-0.18.bin
+python3 hardware_test.py build/h1ht-beta-0.19.bin
 ```
+
+For a fixed-address build, pass its binary and the same address with `--touch-i2c-address`.
+
+The Beta 0.19 source build passed the ARM build and package checks, host cycle and journal tests, LVGL tests and Cortex-M4 register emulation. The emulator checked boot, LCD detection, both I²C buses, drying controls, fault handling and UART restart. Physical validation of this build is pending.

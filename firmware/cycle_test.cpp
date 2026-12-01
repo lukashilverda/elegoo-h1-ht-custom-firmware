@@ -82,15 +82,17 @@ void testContinuousRotation() {
     flash.fill(erased);
     Journal journal;
     Cycle cycle;
-    cycle.settings.nextRotation();
-    assert(cycle.settings.rotation == Rotation::continuous);
+    cycle.settings.rotation = Rotation::continuous;
+    cycle.settings.rotationSpeed = 75;
+    cycle.settings.rotationRuns = 4;
     assert(journal.save(cycle.snapshot()));
     auto restored = journal.load();
     assert(restored.settings.rotation == Rotation::continuous && restored.settings.volume == 100);
+    assert(restored.settings.rotationSpeed == 75 && restored.settings.rotationRuns == 4);
     assert(cycle.start(0, ready) == StartResult::started && !cycle.outputs(0).motor);
     for (auto now : {1u, 60000u, 299999u, 300000u}) {
         cycle.update(now, ready);
-        assert(cycle.outputs(now).motor);
+        assert(cycle.outputs(now).motor && cycle.outputs(now).motorSpeed == 75);
     }
     cycle.pause(300001);
     assert(!cycle.outputs(300001).motor);
@@ -102,13 +104,18 @@ void testContinuousRotation() {
     cycle.update(300004, open);
     assert(!cycle.outputs(300004).motor);
     cycle.stop();
-    cycle.settings.nextRotation();
-    assert(cycle.settings.rotation == Rotation::off);
+    cycle.settings.rotation = Rotation::off;
     cycle.start(300005, ready);
     cycle.update(300006, ready);
     assert(!cycle.outputs(300006).motor);
-    cycle.settings.nextRotation();
-    assert(cycle.settings.rotation == Rotation::interval);
+    cycle.stop();
+    cycle.settings.rotation = Rotation::interval;
+    assert(cycle.start(0, ready) == StartResult::started);
+    for (auto now : {1u, 59999u, 60000u, 149999u, 150000u, 210000u, 300000u, 450000u, 600000u}) {
+        cycle.update(now, ready);
+        assert(cycle.outputs(now).motor == (now % 150000 < 60000));
+        assert(cycle.outputs(now).motorSpeed == maxRotationSpeed);
+    }
 }
 
 void testTiming() {
@@ -275,6 +282,144 @@ void testInterlocks() {
     assert(cycle.notice() == Notice::thermistor);
 }
 
+void testPausedProgramEdits() {
+    constexpr unsigned elapsed = 45 * 60;
+    Cycle cycle;
+    assert(cycle.saveProfile(0, {"Short PLA", 55, 30}));
+    cycle.selectCustom(55, 120);
+    assert(cycle.start(0, ready) == StartResult::started && !cycle.optionsEditable());
+    cycle.update(elapsed * 1000, ready);
+    cycle.selectProfile(firstSavedProfile);
+    cycle.selectCustom(65, 90);
+    assert(cycle.settings.custom() && cycle.settings.targetCelsius() == 55 && cycle.totalSeconds() == 120 * 60);
+
+    cycle.pause(elapsed * 1000);
+    assert(cycle.optionsEditable() && cycle.seconds() == 75 * 60);
+    cycle.selectProfile(firstSavedProfile);
+    assert(cycle.phase() == Phase::paused && cycle.seconds() == 0);
+    cycle.setManualFan(40, false);
+    assert(cycle.outputs(elapsed * 1000).fan && !cycle.outputs(elapsed * 1000).motor);
+    auto expired = cycle;
+    assert(expired.start(elapsed * 1000 + 100, {}) == StartResult::finished);
+    assert(expired.phase() == Phase::finished && !expired.outputs(elapsed * 1000 + 100).fan);
+
+    cycle.selectCustom(65, 90, 20, 30);
+    assert(cycle.seconds() == 45 * 60 && cycle.settings.targetCelsius() == 65);
+    flash.fill(erased);
+    Journal journal;
+    journal.load();
+    assert(journal.save(cycle.snapshot()));
+    const auto saved = journal.load();
+    assert(saved.settings.targetCelsius() == 65 && saved.seconds == 45 * 60 && saved.powerOnBlocked);
+    assert(cycle.start(elapsed * 1000 + 100, ready) == StartResult::started);
+    assert(cycle.seconds() == 45 * 60 && !cycle.manualFanDuty() && !cycle.optionsEditable());
+
+    Cycle warming;
+    warming.selectCustom(55, 120, 20, 30);
+    assert(warming.start(0, ready) == StartResult::started);
+    auto warm = ready;
+    warm.filteredChamberTenths = warm.chamberTenths = 550;
+    warm.humidityTenths = 300;
+    warm.openAirPath = true;
+    for (unsigned now = 100; now <= 360000; now += 100) warming.update(now, warm);
+    assert(warming.effectiveSeconds() > 0);
+    warming.pause(360000);
+    const auto remaining = warming.seconds();
+    warming.selectCustom(65, 120, 20, 30);
+    assert(warming.effectiveSeconds() == 0 && warming.seconds() == remaining);
+}
+
+void testAutomaticLidResume() {
+    Cycle cycle;
+    auto open = ready;
+    open.lidOpen = true;
+    assert(cycle.start(100, ready) == StartResult::started);
+    cycle.update(2100, open);
+    assert(cycle.waitingForLid() && !cycle.outputs(2100).fan && !cycle.outputs(2100).motor);
+    assert(cycle.start(4000, open, StartTrigger::lidClosed) == StartResult::closeLid);
+    auto unready = ready;
+    unready.chamberValid = false;
+    cycle.update(4500, unready);
+    assert(cycle.start(4500, unready, StartTrigger::lidClosed) == StartResult::waitingForSensors);
+    assert(cycle.start(5000, ready, StartTrigger::lidClosed) == StartResult::started);
+    assert(cycle.seconds() == presetSeconds - 2);
+    cycle.pause(6000);
+    cycle.update(6500, open);
+    assert(cycle.start(7000, ready, StartTrigger::lidClosed) == StartResult::unavailable);
+    assert(cycle.seconds() == presetSeconds - 3);
+
+    assert(cycle.start(8000, ready) == StartResult::started);
+    cycle.update(9000, open);
+    auto hot = ready;
+    hot.overTemperature = true;
+    cycle.update(10000, hot);
+    assert(cycle.notice() == Notice::overTemperature && cycle.snapshot().powerOnBlocked);
+    assert(cycle.start(11000, ready, StartTrigger::lidClosed) == StartResult::unavailable);
+}
+
+void testPowerOnPrograms() {
+    flash.fill(erased);
+    Journal journal;
+    Cycle cycle(journal.load());
+    assert(!cycle.canStartOnPowerOn());
+    assert(cycle.settings.setPowerOnProfile(powerOnLast) && !cycle.canStartOnPowerOn());
+    assert(!cycle.settings.setPowerOnProfile(customProfile));
+    assert(!cycle.settings.setPowerOnProfile(firstSavedProfile));
+    assert(cycle.saveProfile(0, {"PETG-CF", 65, 120, 18, 30}));
+    assert(cycle.start(100, ready) == StartResult::started);
+    cycle.update(3100, ready);
+    assert(journal.save(cycle.snapshot()));
+    Cycle recovered(journal.load());
+    assert(recovered.canStartOnPowerOn());
+    assert(recovered.powerOnProgramProfile() == firstSavedProfile);
+    auto open = ready;
+    open.lidOpen = true;
+    recovered.settings.lidDetection = false;
+    assert(recovered.start(4000, open, StartTrigger::powerOn) == StartResult::closeLid);
+    assert(recovered.start(4100, ready, StartTrigger::powerOn) == StartResult::started);
+    assert(recovered.seconds() == 120 * 60 - 3);
+    recovered.pause(5100);
+    assert(journal.save(recovered.snapshot()));
+    assert(!Cycle(journal.load()).canStartOnPowerOn());
+
+    cycle.stop();
+    cycle.deleteProfile(0);
+    cycle.selectProfile(2);
+    assert(journal.save(cycle.snapshot()));
+    Cycle repeat(journal.load());
+    assert(repeat.powerOnProgramProfile() == customProfile && repeat.settings.profile == 2);
+    assert(repeat.start(6000, ready, StartTrigger::powerOn) == StartResult::started);
+    assert(repeat.settings.custom() && repeat.settings.targetCelsius() == 65 && repeat.seconds() == 120 * 60 &&
+           repeat.settings.humidityTarget() == 18 && repeat.settings.humidityHoldMinutes() == 30);
+    assert(repeat.settings.setPowerOnProfile(1));
+    assert(journal.save(repeat.snapshot()));
+    Cycle fixed(journal.load());
+    assert(fixed.powerOnProgramProfile() == 1 && fixed.settings.custom());
+    assert(fixed.start(7000, ready, StartTrigger::powerOn) == StartResult::started);
+    assert(fixed.settings.profile == 1 && fixed.seconds() == presetSeconds);
+    fixed.thermostatFault(7100);
+    fixed.stop();
+    assert(journal.save(fixed.snapshot()) && !Cycle(journal.load()).canStartOnPowerOn());
+
+    cycle.stop();
+    assert(cycle.saveProfile(0, {"PLA", 55, 180}));
+    assert(cycle.settings.setPowerOnProfile(firstSavedProfile));
+    cycle.deleteProfile(0);
+    assert(cycle.settings.powerOnProfile == powerOnOff && cycle.settings.valid());
+
+    Cycle experimental;
+    experimental.settings.setHighTemperature(true);
+    assert(experimental.saveProfile(0, {"High temperature", 95, 120}));
+    assert(experimental.settings.setPowerOnProfile(powerOnLast));
+    assert(experimental.start(0, ready) == StartResult::started);
+    experimental.stop();
+    assert(journal.save(experimental.snapshot()));
+    Cycle locked(journal.load());
+    assert(locked.powerOnProgramProfile() == firstSavedProfile);
+    assert(locked.start(0, ready, StartTrigger::powerOn) == StartResult::started);
+    assert(locked.settings.profile == firstSavedProfile && locked.settings.targetCelsius() == 85);
+}
+
 void testPagePreparation() {
     using namespace journalFlash;
     flash.fill(erased);
@@ -326,7 +471,11 @@ void testCustom() {
 
     Cycle recovered(journal.load());
     assert(recovered.phase() == Phase::recovery && recovered.seconds() == 43197);
-    assert(recovered.settings.targetCelsius() == 100 && recovered.settings.customMinutes == 720);
+    assert(!recovered.settings.highTemperature && recovered.settings.targetCelsius() == 85);
+    assert(recovered.settings.customTemperature == 100 && recovered.settings.customMinutes == 720);
+    auto hot = ready;
+    hot.overTemperature = true;
+    assert(recovered.start(0, hot) == StartResult::tooHot);
     recovered.stop();
     recovered.selectProfile(0);
     assert(recovered.seconds() == presetSeconds && recovered.settings.customMinutes == 720);
@@ -358,12 +507,40 @@ void testExtendedCustomStorage() {
     saved.settings.setHighTemperature(true);
     assert(journal.save(saved));
     saved.settings.customMinutes = 480;
+    saved.settings.lastProgram = saved.settings.program();
     saved.totalSeconds = 28800;
+    saved.effectiveSeconds = 120;
     assert(journal.save(saved));
     Journal reloaded;
     const auto restored = reloaded.load();
-    assert(restored.settings.targetCelsius() == 95 && restored.settings.customMinutes == 480);
-    assert(restored.settings.highTemperature && restored.seconds == 26000);
+    assert(restored.settings.targetCelsius() == 85 && restored.settings.customMinutes == 480);
+    assert(!restored.settings.highTemperature && restored.settings.customTemperature == 95);
+    assert(restored.seconds == 26000 && restored.effectiveSeconds == 0);
+
+    auto appendCrc = [](std::uint32_t crc, std::uint32_t word) {
+        crc ^= word;
+        for (unsigned i = 0; i < 32; ++i) crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+        return crc;
+    };
+
+    flash.fill(erased);
+    Journal oldConfig;
+    saved.settings.lastProgram = {};
+    assert(oldConfig.save(saved));
+    assert(!(flash[5] & (1u << 11)));
+    // Emulate an older full configuration with the unlock bit set and no last program.
+    flash[0] = 0x48435433;
+    flash[5] |= 1u << 11;
+    auto crc = erased;
+    for (unsigned i = 1; i <= 3; ++i) crc = appendCrc(crc, flash[i]);
+    for (unsigned i = 5; i < 5 + 2 + savedProfileCount * 5 + FaultHistory::capacity; ++i) {
+        crc = appendCrc(crc, flash[i]);
+    }
+    flash[4] = ~crc;
+    const auto oldRestored = reloaded.load();
+    assert(!oldRestored.settings.highTemperature && oldRestored.settings.targetCelsius() == 85);
+    assert(oldRestored.settings.customTemperature == 95 && oldRestored.seconds == 26000);
+    assert(oldRestored.effectiveSeconds == 0);
 
     flash.fill(erased);
     constexpr std::uint32_t legacyHigh = 0x090000ecu; // 100 °C, 30 min, idle
@@ -371,11 +548,8 @@ void testExtendedCustomStorage() {
     flash[1] = 1;
     flash[2] = legacyHigh;
     // CRC-32 over sequence, payload and extended signature.
-    std::uint32_t crc = 0xffffffffu;
-    for (auto word : {flash[1], flash[2], flash[0]}) {
-        crc ^= word;
-        for (unsigned i = 0; i < 32; ++i) crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
-    }
+    crc = erased;
+    for (auto word : {flash[1], flash[2], flash[0]}) crc = appendCrc(crc, word);
     flash[3] = ~crc;
     const auto migrated = reloaded.load();
     assert(migrated.settings.custom() && migrated.settings.targetCelsius() == 85);
@@ -463,6 +637,9 @@ void testHeat() {
     assert(!regulator.demand(13001, 55, 25.0f, 2200, false));
     assert(regulator.demand(13002, 100, 90.0f, 2200, true));
     assert(!regulator.demand(13003, 100, 100.0f, 2200, true));
+    HeatControl targetChange;
+    assert(!targetChange.demand(0, 55, 50.0f, 5500, true));
+    assert(targetChange.demand(1, 85, 70.0f, 5500, true));
 
     Cycle cycle;
     auto hot = ready;
@@ -495,6 +672,36 @@ void testHeat() {
     assert(cycle.start(0, ready) == StartResult::started);
     cycle.update(1800000, hot);
     assert(cycle.notice() == Notice::overTemperature && cycle.seconds() == 1);
+}
+
+void testExperimentalTemperatureLimit() {
+    Cycle cycle;
+    cycle.settings.setHighTemperature(true);
+    cycle.selectCustom(100, 30);
+    auto hot = ready;
+    hot.overTemperature = true;
+    hot.thermistorTenths = 1010;
+
+    assert(cycle.start(0, hot) == StartResult::started && cycle.phase() == Phase::warmStart);
+    cycle.update(1000, ready);
+    cycle.update(2000, hot);
+    assert(cycle.running() && cycle.notice() == Notice::none && cycle.outputs(2000).fan);
+
+    auto open = hot;
+    open.lidOpen = true;
+    cycle.update(3000, open);
+    cycle.update(4000, hot);
+    assert(cycle.waitingForLid());
+    assert(cycle.start(5000, ready, StartTrigger::lidClosed) == StartResult::started);
+
+    auto invalid = hot;
+    invalid.chamberValid = false;
+    cycle.update(6000, invalid);
+    assert(cycle.phase() == Phase::paused && cycle.notice() == Notice::humidity);
+
+    cycle.stop();
+    cycle.settings.setHighTemperature(false);
+    assert(cycle.start(7000, hot) == StartResult::tooHot);
 }
 
 void testRecoveryAndJournal() {
@@ -545,39 +752,32 @@ void testHumidityAndLegacyTiming() {
     Cycle cycle;
     cycle.selectCustom(55, 120, 20, 30);
     auto in = ready;
-    in.thermistorTenths = 550;
-    in.humidityTenths = 190;
-    in.openAirPath = true;
     unsigned now = 0xffff0000u;
     assert(cycle.start(now, in) == StartResult::started);
+    in.thermistorTenths = in.filteredChamberTenths = in.chamberTenths = 540;
+    in.humidityTenths = 220;
+    in.openAirPath = true;
     auto observe = [&](unsigned seconds) {
         for (unsigned i = 0; i < seconds * 4; ++i) {
             now += 250;
             cycle.update(now, in);
         }
     };
-    observe(600);
-    assert(cycle.running() && cycle.effectiveSeconds() == 0);
-    in.thermistorTenths = in.filteredChamberTenths = in.chamberTenths = 540;
     observe(901);
     assert(cycle.running() && cycle.effectiveSeconds() == 600);
     assert(exposureJournal.save(cycle.snapshot()));
     observe(300);
     assert(exposureJournal.save(cycle.snapshot()));
     cycle = Cycle(exposureJournal.load());
-    assert(cycle.effectiveSeconds() == 900 && cycle.settings.minimumMinutes() == 30);
+    assert(cycle.effectiveSeconds() == 900 && cycle.settings.humidityHoldMinutes() == 30);
     assert(cycle.start(now, in) == StartResult::started);
-    observe(900);
-    in.openAirPath = false;
-    observe(1);
-    in.openAirPath = true;
-    observe(1500);
+    observe(1800);
     assert(cycle.running());
     observe(1);
     assert(cycle.phase() == Phase::finished && cycle.completion() == Completion::humidity);
 
     cycle.stop();
-    cycle.selectCustom(55, 60, 20); // An older profile has no material-specific minimum.
+    cycle.selectCustom(55, 60, 20); // Early stop is off.
     assert(cycle.start(now, in) == StartResult::started);
     observe(3600);
     assert(cycle.completion() == Completion::humidityTimeLimit);
@@ -585,26 +785,53 @@ void testHumidityAndLegacyTiming() {
     cycle.stop();
     cycle.selectCustom(55, 60, 20, 30);
     assert(cycle.start(now, in) == StartResult::started);
-    in.thermistorTenths = 545;
-    in.chamberTenths = in.filteredChamberTenths = 570;
-    in.humidityTenths = 199; // Below 20% at 57 C, above 20% when referred to 55 C.
-    observe(2400);
+    in.humidityTenths = 221;
+    observe(3600);
+    assert(cycle.completion() == Completion::humidityTimeLimit);
+    in.humidityTenths = 220;
+
+    cycle.stop();
+    cycle.selectCustom(55, 360, 20, 120);
+    assert(cycle.start(now, ready) == StartResult::started);
+    in.chamberTenths = in.filteredChamberTenths = 350;
+    in.openAirPath = false;
+    observe(3600);
+    in.humidityTenths = 190;
+    observe(3600);
     assert(cycle.running());
-    in.humidityTenths = 150;
-    observe(100);
+    observe(1);
+    assert(cycle.completion() == Completion::humidity && cycle.effectiveSeconds() == 0);
+
+    cycle.stop();
+    cycle.selectCustom(55, 360, 20, 30);
+    assert(cycle.start(now, ready) == StartResult::started);
+    observe(1700);
+    in.humidityTenths = 221; // The first tenth of a point above the tolerance.
+    observe(1);
+    in.humidityTenths = 220;
+    observe(1700);
+    assert(cycle.running());
+    in.humidityTenths = -1; // No usable humidity reading.
+    observe(1);
+    in.humidityTenths = 190;
+    observe(1700);
+    assert(cycle.running());
     cycle.settings.lidDetection = false;
     in.lidOpen = true;
-    auto earned = cycle.effectiveSeconds();
-    observe(100);
-    assert(cycle.effectiveSeconds() == earned);
+    observe(1);
     in.lidOpen = false;
-    now += 5000; // An unobserved interval cannot earn exposure.
-    cycle.update(now, in);
-    assert(cycle.effectiveSeconds() == earned);
-    observe(900);
+    observe(1700);
     assert(cycle.running());
-    observe(100);
-    assert(cycle.completion() == Completion::humidityTimeLimit);
+    now += 5000;
+    cycle.update(now, in);
+    observe(1700);
+    assert(cycle.running());
+    cycle.pause(now);
+    assert(cycle.start(now, in) == StartResult::started);
+    observe(1800);
+    assert(cycle.running());
+    observe(1);
+    assert(cycle.completion() == Completion::humidity);
 
     cycle.stop();
     cycle.selectCustom(55, 720);
@@ -622,13 +849,37 @@ void testHumidityAndLegacyTiming() {
     assert(saved.seconds == 44499 && saved.totalSeconds == 45000);
 }
 
+void testHumidityHoldMigration() {
+    flash.fill(erased);
+    Journal journal;
+    Cycle cycle;
+    cycle.selectCustom(60, 360, 25, 120);
+    assert(cycle.saveProfile(0, {"PETG", 65, 360, 20, 120}));
+    assert(cycle.start(0, ready) == StartResult::started);
+    cycle.update(1000, ready);
+    assert(journal.save(cycle.snapshot()));
+
+    // Both formats have the same payload. This header identifies the older time-at-temperature semantics.
+    flash[0] = 0x48435434;
+    const auto migrated = journal.load();
+    assert(migrated.settings.customHumidity == 25 && migrated.settings.customHumidityHoldMinutes == 0);
+    assert(migrated.settings.filament().humidity == 20 && migrated.settings.humidityHoldMinutes() == 0);
+    assert(migrated.settings.lastProgram.humidity == 20 && migrated.settings.lastProgram.humidityHoldMinutes == 0);
+    assert(migrated.seconds == 21599 && migrated.settings.durationSeconds() == 21600);
+
+    assert(journal.save(cycle.snapshot()));
+    const auto reloaded = journal.load();
+    assert(reloaded.settings.customHumidityHoldMinutes == 120 && reloaded.settings.humidityHoldMinutes() == 120);
+    assert(reloaded.settings.lastProgram.humidityHoldMinutes == 120 && reloaded.seconds == 21599);
+}
+
 void testSaveCurrentProfile() {
     flash.fill(erased);
     Journal journal;
     Cycle cycle;
     cycle.selectCustom(65, 360, 20, 180);
     const Filament unnamed{{}, cycle.settings.targetCelsius(), cycle.settings.durationSeconds() / 60,
-                           cycle.settings.humidityTarget(), cycle.settings.minimumMinutes()};
+                           cycle.settings.humidityTarget(), cycle.settings.humidityHoldMinutes()};
     assert(!cycle.saveProfile(0, unnamed) && cycle.settings.custom());
     auto named = unnamed;
     named.name[0] = 'A';
@@ -638,7 +889,7 @@ void testSaveCurrentProfile() {
     Cycle restored(journal.load());
     assert(restored.settings.profile == firstSavedProfile && restored.settings.filament().name[0] == 'A');
     assert(restored.settings.targetCelsius() == 65 && restored.settings.durationSeconds() == 21600 &&
-           restored.settings.humidityTarget() == 20 && restored.settings.minimumMinutes() == 180);
+           restored.settings.humidityTarget() == 20 && restored.settings.humidityHoldMinutes() == 180);
     assert(restored.start(0, ready) == StartResult::started);
     assert(!restored.saveProfile(1, named));
 }
@@ -666,19 +917,24 @@ void testProfilesAndFaultHistory() {
     assert(faults.size() == 30 && faults.heaterTenths(29) == 876);
     assert(journal.save(cycle.snapshot(), faults));
     const auto saved = journal.load();
-    assert(!saved.settings.uartEnabled);
-    assert(saved.settings.profile == firstSavedProfile + 7 && saved.settings.targetCelsius() == 95);
+    assert(!saved.settings.uartEnabled && saved.settings.filamentReminder);
+    assert(saved.settings.profile == firstSavedProfile + 7 && saved.settings.targetCelsius() == 85);
+    assert(!saved.settings.highTemperature && saved.settings.filament().temperature == 95);
     assert(saved.settings.humidityTarget() == 27 && saved.settings.durationSeconds() == 18000);
     assert(saved.settings.volume == 40 && saved.settings.soundMask == soundError && saved.settings.displayTimeout == 4);
     assert(journal.faults().size() == 30 && journal.faults().code(0) == Notice::thermostat &&
            journal.faults().heaterTenths(0) == 847);
-    auto uart = saved;
-    uart.settings.uartEnabled = true;
-    assert(journal.save(uart, faults));
-    const auto enabled = journal.load();
-    assert(enabled.settings.uartEnabled && enabled.settings.customHumidity == saved.settings.customHumidity);
-    assert(enabled.settings.filament().name[0] == saved.settings.filament().name[0]);
-    assert(journal.save(saved, faults) && !journal.load().settings.uartEnabled);
+    auto changed = saved;
+    changed.settings.uartEnabled = true;
+    changed.settings.filamentReminder = false;
+    assert(journal.save(changed, faults));
+    const auto updated = journal.load();
+    assert(updated.settings.uartEnabled && !updated.settings.filamentReminder);
+    assert(updated.settings.customHumidity == saved.settings.customHumidity);
+    assert(updated.settings.filament().name[0] == saved.settings.filament().name[0]);
+    assert(journal.save(saved, faults));
+    const auto restored = journal.load();
+    assert(!restored.settings.uartEnabled && restored.settings.filamentReminder);
     cycle.settings.setHighTemperature(false);
     assert(cycle.settings.targetCelsius() == 85 && cycle.settings.filaments[7].temperature == 95);
     assert(cycle.start(0, ready) == StartResult::started);
@@ -844,14 +1100,19 @@ int main() {
     testDryingAt85();
     testWarmAndWrap();
     testInterlocks();
+    testPausedProgramEdits();
+    testAutomaticLidResume();
+    testPowerOnPrograms();
     testCustom();
     testExtendedCustomStorage();
     testFanWarmup();
     testChamberCadence();
     testHeat();
+    testExperimentalTemperatureLimit();
     testRecoveryAndJournal();
     testPagePreparation();
     testHumidityAndLegacyTiming();
+    testHumidityHoldMigration();
     testSaveCurrentProfile();
     testProfilesAndFaultHistory();
     testHomeTemperature();

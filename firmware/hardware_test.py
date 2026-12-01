@@ -34,6 +34,7 @@ LID_OPEN = 1 << 2
 MOTOR_DISABLED, MOTOR_STEP = 1 << 1, 1 << 3
 VENT_READY, VENT_MASK = 1 << 11, 0x3C0
 VENT_CLOSE, VENT_OPEN = (1 << 6) | (1 << 9), (1 << 7) | (1 << 8)
+I2C_PINS = (3 << 6) | (3 << 10)
 
 
 class Board:
@@ -89,12 +90,14 @@ class Board:
         self.home_at = None
         self.touch_home_used = False
         self.touch_warning_used = False
+        self.i2c_slaves = []
         for begin, end in ((PA, PC + 0x14), (FMC_KEY, FMC_ADDR), (WATCHDOG, WATCHDOG),
                            (FLASH, 0x0807ffff)):
             self.cpu.hook_add(UC_HOOK_MEM_WRITE, self.mmio_write, begin=begin, end=end)
         for address in (self.delay, self.delay_us, self.flush, self.set_label, self.symbols["Default_Handler"]):
             self.cpu.hook_add(UC_HOOK_CODE, self.execute_hook, begin=address, end=address)
-        for begin, end in ((FMC_STATUS, FMC_STATUS), (ADC, ADC + 8), (RCU, RCU + 0x24), (PMU + 4, PMU + 4)):
+        for begin, end in ((FMC_STATUS, FMC_STATUS), (ADC, ADC + 8), (RCU, RCU + 0x24), (PMU + 4, PMU + 4),
+                           (PB + 8, PB + 8)):
             self.cpu.hook_add(UC_HOOK_MEM_READ, self.mmio_read, begin=begin, end=end)
 
     def read(self, address):
@@ -117,6 +120,13 @@ class Board:
         if address in (PA + 0x10, PA + 0x14):
             output = self.read(PA + 0x0c)
             self.write(PA + 0x0c, output | value if address == PA + 0x10 else output & ~value)
+        if address in (PB + 0x10, PB + 0x14):
+            old = self.read(PB + 0x0c)
+            output = old | value if address == PB + 0x10 else old & ~value
+            self.write(PB + 0x0c, output)
+            for slave in self.i2c_slaves:
+                if (old ^ output) & (slave.scl_pin | slave.sda_pin):
+                    slave.drive(output)
         if address in (PC + 0x10, PC + 0x14):
             output = self.read(PC + 0x0c)
             level = output | value if address == PC + 0x10 else output & ~value
@@ -181,6 +191,15 @@ class Board:
             raise AssertionError("Entered default exception handler during boot")
 
     def mmio_read(self, _cpu, _access, address, _size, _value, _user):
+        if address == PB + 8:
+            levels = self.read(PB + 0x0c) & I2C_PINS
+            for slave in self.i2c_slaves:
+                if slave.clock_stuck:
+                    levels &= ~slave.scl_pin
+                if slave.pull_data_low:
+                    levels &= ~slave.sda_pin
+            self.write(address, (self.read(address) & ~I2C_PINS) | levels)
+            return
         if address == FMC_STATUS:
             self.write(FMC_STATUS, 0)
             return
@@ -224,11 +243,11 @@ class Board:
         return self.call("h1::cold::hardware::" + name, *arguments)
 
     def publish(self, now, vent=0, fan=False, motor=False, lid=True, restart=False, heat=0, warmup=False, vent_mask=3,
-                diagnostic_heat=False):
-        # AAPCS packs the first four flags in one word and duty and vent mask in the next.
+                diagnostic_heat=False, motor_speed=100):
+        # AAPCS packs these output fields into two register words.
         command = vent | (fan << 8) | (motor << 16) | (lid << 24)
         self.hw("publish(h1::cold::Outputs, unsigned long, bool, unsigned long, bool)",
-                command, (vent_mask << 8) | (diagnostic_heat << 16), now, restart, heat, warmup)
+                command, (vent_mask << 8) | (diagnostic_heat << 16) | (motor_speed << 24), now, restart, heat, warmup)
 
     def tick(self, now, fan_pulse=False):
         self.write(self.ticks, now)
@@ -259,6 +278,20 @@ class Board:
         checksum = zlib.crc32(data)
         self.cpu.mem_write(JOURNAL, struct.pack("<IIII", header, sequence, payload, checksum))
 
+    def load_config(self, seconds, power_on=None, reminder=True):
+        sequence = 1
+        total = 8 * 60 * 60 if seconds else 0
+        program = 55 | (16 << 8)
+        settings = [1 | (1 << 9) | (1 << 10) | (100 << 16), program]
+        settings += [0, 0, 0, 0, program] * 8 + [0] * 30
+        header = 0x48435433
+        if power_on is not None:
+            header = 0x48435435
+            settings += [power_on | (0xff << 8) | (0 if reminder else 1 << 16), 0]
+        payload = struct.pack(f"<{len(settings)}I", *settings)
+        checksum = zlib.crc32(struct.pack("<III", sequence, seconds, total) + payload)
+        self.cpu.mem_write(JOURNAL, struct.pack("<IIIII", header, sequence, seconds, total, checksum) + payload)
+
     def capture_buzzer_notes(self):
         def capture_tone(cpu, _address, _size, _user):
             self.buzzer_notes.append(cpu.reg_read(UC_ARM_REG_R0))
@@ -266,13 +299,15 @@ class Board:
         tone = self.symbols["h1::hal::buzzer::setTone(unsigned int)"]
         self.cpu.hook_add(UC_HOOK_CODE, capture_tone, begin=tone, end=tone)
 
-    def start_control_scenario(self, fault=None):
+    def start_control_scenario(self, fault=None, reminder=True):
         thermistor_samples = []
 
         def capture_thermistor_read(_cpu, _address, _size, _user):
             thermistor_samples.append(self.read(self.ticks))
 
         self.capture_buzzer_notes()
+        if not reminder:
+            self.load_config(0, power_on=0xff, reminder=False)
         if fault == "over_temperature":
             self.load_saved_cycle(0x60)  # Default setpoint, notifications off.
             self.expected_label = b"P02"
@@ -336,7 +371,11 @@ class Board:
         if fault:
             assert self.saw_screen_label and self.buzzer_notes == [880, 1320, 1760] * 2, self.buzzer_notes
         else:
-            assert self.lid_cutoff_verified and self.buzzer_notes == BOOT_NOTES + [988, 1319, 1568], self.buzzer_notes
+            if reminder:
+                assert self.warning_at is not None and self.buzzer_notes == BOOT_NOTES + [988, 1319, 1568]
+            else:
+                assert self.warning_at is None and self.touch_home_used
+            assert self.lid_cutoff_verified
 
 
 def test_filament_profile_flow(board):
@@ -347,12 +386,21 @@ def test_filament_profile_flow(board):
     taps = [
         (180, 183),  # Home → Set temp
         (240, 198),  # 65 °C on the quick-temperature slider
-        (234, 277),  # Apply
+        (61, 34),    # Back after temperature autosave
+        (390, 185),  # Home → Set time
+        (225, 182),  # 6 hours, saved without an Apply button
+        (350, 87),  # Humidity drying with the default 20% RH goal
+        (428, 296),  # Longest hold time below the six-hour maximum
+        (61, 34),    # Back
         (177, 270),  # Home → Filament
         (350, 88),   # My profiles
-        (230, 291),  # Save current profile
+        (318, 291),  # Save current as preset
         (65, 170),   # 'q' on the profile-name keyboard
-        (407, 35),   # Save, which activates the new profile on Home
+        (407, 35),   # Save and select the preset in My profiles
+        (198, 161),  # Edit the saved preset
+        (430, 182),  # Raise the target to 85 °C
+        (402, 35),   # Name preset
+        (407, 35),   # Save with the existing name
     ]
 
     def touch_callback(cpu, _address, _size, _user):
@@ -381,16 +429,143 @@ def test_filament_profile_flow(board):
     saved = []
     for offset in range(0, 4096 - 80 * 4 + 1, 16):
         record = JOURNAL + offset
-        if board.read(record) != 0x48435433:
+        if board.read(record) != 0x48435435:
             continue
         selection = board.read(record + 5 * 4) & 0xff
         if selection == 13:
-            name = board.cpu.mem_read(record + 7 * 4, 16).split(b"\x00")[0]
-            program = board.read(record + 11 * 4)
-            saved.append((bytes(name), program & 0xff, (program >> 8) & 0xff, (program >> 16) & 0xff))
-    assert saved == [(b"q", 65, 16, 0)], saved
-    assert first_touch is not None and board.home_at >= first_touch + 7 * 195
+            slot = record + 7 * 4
+            name = board.cpu.mem_read(slot, 16).split(b"\x00")[0]
+            program = board.read(slot + 16)
+            saved.append((bytes(name), program & 0xff, (program >> 8) & 0xff, (program >> 16) & 0xff, program >> 24))
+    assert saved == [(b"q", 65, 12, 20, 11), (b"q", 85, 12, 20, 11)], saved
+    assert first_touch is not None
     assert not board.heating
+
+
+def test_automatic_start_and_lid(board):
+    board.load_config(700, power_on=0xfe)
+    board.write(RCU + 0x24, (1 << 27) | (1 << 26))
+    board.write(PC + 8, VENT_READY | 1)
+    board.write(PA + 8, LID_OPEN | 2)
+    board.has_real_inputs = True
+    board.cut_heating_after = 1 << 30
+    waiting_since = None
+    countdown = []
+    lid_seen = False
+    resumed = False
+
+    def record_label(cpu, _address, _size, _user):
+        nonlocal waiting_since, lid_seen
+        pointer = cpu.reg_read(UC_ARM_REG_R1)
+        if pointer:
+            label = bytes(cpu.mem_read(pointer, 84)).split(b"\0", 1)[0]
+            if label == b"Automatic startup":
+                waiting_since = board.read(board.ticks)
+            elif label.startswith(b'Starting program "PETG"') or label.startswith(b'Waiting to start "PETG"'):
+                countdown.append(label)
+            elif label == b"Lid open":
+                lid_seen = True
+
+    def sample(cpu, _address, _size, _user):
+        ready = waiting_since is not None and board.read(board.ticks) - waiting_since >= 10350
+        if ready:
+            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R2), struct.pack("<Iff", 0, 23.0, 30.0))
+        cpu.reg_write(UC_ARM_REG_R0, 1 if ready else 0)
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+    def check_outputs(cpu, _address, _size, _user):
+        nonlocal resumed
+        if waiting_since is None:
+            return
+        now = board.read(board.ticks)
+        if now - waiting_since < 10350:
+            assert not board.heating and not board.read(FAN_COMPARE)
+        if now - waiting_since >= 10150 and board.started_heating_at is None:
+            board.write(PA + 8, 2)
+            board.heat_enabled_by_test = now - waiting_since >= 10350
+        if board.started_heating_at is None:
+            return
+        elapsed = now - board.started_heating_at
+        if 180 <= elapsed < 460:
+            board.write(PA + 8, LID_OPEN | 2)
+            board.heat_enabled_by_test = False
+            if elapsed >= 190:
+                assert not board.heating and not board.read(FAN_COMPARE)
+        elif elapsed >= 460:
+            board.write(PA + 8, 2)
+            if elapsed < 540:
+                assert not board.heating and not board.read(FAN_COMPARE)
+            else:
+                board.heat_enabled_by_test = True
+                if board.heating:
+                    resumed = True
+                    cpu.emu_stop()
+
+    poll = board.symbols["h1::HumiditySensor::poll(unsigned long, h1::ChamberReading&)"]
+    for callback, address in ((record_label, board.set_label), (sample, poll), (check_outputs, board.delay)):
+        board.cpu.hook_add(UC_HOOK_CODE, callback, begin=address, end=address)
+    board.boot()
+    assert countdown[0] == b'Starting program "PETG" in 10 seconds.', countdown
+    assert b'Starting program "PETG" in 1 second.' in countdown
+    assert countdown[-1].startswith(b'Waiting to start "PETG"')
+    assert lid_seen and resumed and board.warning_at is None
+    # The newest full record resumes the checkpointed program rather than using the full preset duration.
+    assert board.read(JOURNAL + 80 * 4 + 8) == 700
+
+
+def test_startup_requires_power_on(board, status, previous_format=False):
+    board.load_config(700, power_on=None if previous_format else 0xfe)
+    board.write(RCU + 0x24, status)
+    board.expected_label = b"Resume saved cycle?\0"
+    board.boot()
+    assert board.saw_screen_label and not board.heating and not board.read(FAN_COMPARE)
+
+
+def test_cancel_automatic_start(board):
+    board.load_config(0, power_on=3)  # ABS
+    before = bytes(board.cpu.mem_read(JOURNAL, 4096))
+    board.write(RCU + 0x24, 1 << 27)
+    board.write(PC + 8, VENT_READY | 1)
+    board.write(PA + 8, 2)
+    board.has_real_inputs = True
+    countdown_at = None
+
+    def record_label(cpu, _address, _size, _user):
+        nonlocal countdown_at
+        pointer = cpu.reg_read(UC_ARM_REG_R1)
+        if pointer and bytes(cpu.mem_read(pointer, 48)).split(b"\0", 1)[0] == b'Starting program "ABS" in 10 seconds.':
+            countdown_at = board.read(board.ticks)
+
+    def sample(cpu, _address, _size, _user):
+        cpu.mem_write(cpu.reg_read(UC_ARM_REG_R2), struct.pack("<Iff", 0, 23.0, 30.0))
+        cpu.reg_write(UC_ARM_REG_R0, 1)
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+    def touch(cpu, _address, _size, _user):
+        now = board.read(board.ticks)
+        down = countdown_at is not None and 100 <= now - countdown_at < 160
+        if down:
+            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1), struct.pack("<II", 348, 230))
+        if countdown_at is not None:
+            assert not board.heating and not board.read(FAN_COMPARE)
+            if now - countdown_at >= 10200:
+                cpu.emu_stop()
+                return
+        cpu.reg_write(UC_ARM_REG_R0, int(down))
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+    for callback, symbol in (
+        (record_label, "lv_label_set_text"),
+        (sample, "h1::HumiditySensor::poll(unsigned long, h1::ChamberReading&)"),
+        (touch, "h1::board::Touchscreen::read(h1::board::TouchPoint&)"),
+    ):
+        address = board.symbols[symbol]
+        board.cpu.hook_add(UC_HOOK_CODE, callback, begin=address, end=address)
+    board.boot()
+    assert countdown_at is not None and board.home_at is not None
+    assert board.home_at - countdown_at < 300
+    assert board.read(board.ticks) - countdown_at >= 10200
+    assert bytes(board.cpu.mem_read(JOURNAL, 4096)) == before
 
 
 def test_outputs(board):
@@ -487,7 +662,8 @@ def test_outputs(board):
 def test_step_timing(board):
     board.call("h1::board::initialize()")
     board.call("h1::hal::stepper::initialize()")
-    board.call("h1::hal::stepper::setRotating(bool)", True)
+    rotate = "h1::hal::stepper::setRotating(bool, unsigned int)"
+    board.call(rotate, True, 100)
     assert board.read(STEP_TIMER + 0x2c) == 0xffff
     assert board.read(STEP_TIMER + 0x34) == 8000
     assert board.step(at_ms=8) == (True, 40)
@@ -508,8 +684,15 @@ def test_step_timing(board):
         assert next_rise == (rise + 2000) & 0xffff
         wrapped = wrapped or next_rise < rise
     assert wrapped
-    board.call("h1::hal::stepper::setRotating(bool)", False)
+    board.call(rotate, False, 100)
     assert board.read(PC + 0x0C) & (MOTOR_DISABLED | MOTOR_STEP) == MOTOR_DISABLED
+    for speed, period in ((50, 4000), (75, 2666)):
+        board.write(board.ticks, 1200)
+        board.call(rotate, True, speed)
+        assert board.read(STEP_TIMER + 0x34) == 8000
+        assert board.step(at_ms=1850) == (True, 40)
+        assert board.step(at_ms=1850) == (False, period - 40)
+        board.call(rotate, False, 100)
 
 
 def test_fan_qualification(board):
@@ -540,18 +723,22 @@ def test_manual_fan(board):
         hit = False
         if board.home_at is not None:
             elapsed = board.read(board.ticks) - board.home_at
-            board.write(PA + 8, 2 | (LID_OPEN if 570 <= elapsed < 680 else 0))
-            for start, x, y in ((80, 40, 165), (210, 314, 88), (340, 243, 88), (470, 314, 88)):
+            board.write(PA + 8, 2 | (LID_OPEN if 900 <= elapsed < 1020 else 0))
+            if 210 <= elapsed < 370:
+                cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1), struct.pack("<II", 245, 285 - (elapsed - 210)))
+                hit = True
+            for start, x, y in ((80, 40, 165), (410, 280, 282), (540, 240, 155),
+                                (670, 44, 155), (800, 240, 155)):
                 if start <= elapsed < start + 55:
                     cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1), struct.pack("<II", x, y))
                     hit = True
                     break
-            if 300 <= elapsed < 330 or 550 <= elapsed < 570:
+            if 630 <= elapsed < 660 or 890 <= elapsed < 900:
                 assert 2300 <= board.read(FAN_COMPARE) <= 2500
-            elif 430 <= elapsed < 460 or elapsed >= 620:
+            elif 760 <= elapsed < 790 or elapsed >= 950:
                 assert not board.read(FAN_COMPARE)
             assert not board.heating and board.read(PC + 0x0C) & MOTOR_DISABLED
-            if elapsed >= 800:
+            if elapsed >= 1100:
                 cpu.emu_stop()
                 return
         cpu.reg_write(UC_ARM_REG_R0, int(hit))
@@ -563,7 +750,7 @@ def test_manual_fan(board):
     touch = board.symbols["h1::board::Touchscreen::read(h1::board::TouchPoint&)"]
     board.cpu.hook_add(UC_HOOK_CODE, touch_callback, begin=touch, end=touch)
     board.boot()
-    assert board.home_at is not None and board.read(board.ticks) - board.home_at >= 800
+    assert board.home_at is not None and board.read(board.ticks) - board.home_at >= 1100
 
 
 def test_warmup_fan(board):
@@ -666,6 +853,28 @@ def test_display(board):
                5, 7, 10, 2, 0x20000080)
     assert board.lcd_commands == [0x2a, 0x2b, 0x2c]
     assert board.lcd_pixels == [0, 5, 0, 14, 0, 7, 0, 8] + list(pixels)
+
+
+def test_display_initialization(board, read_words, probe_commands, expected_start):
+    responses = iter(read_words)
+    commands = []
+
+    def lcd_read(cpu, _access, address, _size, _value, _user):
+        cpu.mem_write(address, struct.pack("<H", next(responses)))
+
+    def lcd_write(_cpu, _access, _address, _size, value, _user):
+        commands.append(value)
+
+    board.cpu.hook_add(UC_HOOK_MEM_READ, lcd_read, begin=LCD_DATA, end=LCD_DATA)
+    board.cpu.hook_add(UC_HOOK_MEM_WRITE, lcd_write, begin=LCD_CMD, end=LCD_CMD)
+    board.call("h1::board::initialize()")
+    board.call("h1::board::initializeDisplay()")
+    assert next(responses, None) is None
+    expected = probe_commands + expected_start
+    assert commands[:len(expected)] == expected
+    assert commands[-3:] == [0x2a, 0x2b, 0x2c]
+    if expected_start[0] == 0xb0:
+        assert [command for command in commands if command in (0xc8, 0xc9, 0xca)] == [0xc8, 0xc9, 0xca]
 
 
 def test_flash(board):
@@ -868,7 +1077,7 @@ def test_uart_toggle(board, was_enabled=False):
     start = None
     reset_requested = False
     labels = []
-    taps = [(43, 254), None, None, False, False, (240, 135), (384, 105), (345, 230)]
+    taps = [(43, 254), None, None, None, False, False, (240, 135), (384, 105), (345, 230)]
 
     def touch(cpu, _address, _size, _user):
         nonlocal start
@@ -930,10 +1139,8 @@ def test_boot(board, recovery=False, muted=False, uart=False):
     board.capture_buzzer_notes()
     board.boot()
     clock = board.read(0xE000E014)
-    pclk_mhz = {119999: 60, 47999: 48, 7999: 8}[clock]
-    for base in (0x40005400, 0x40005800):
-        assert (board.read(base + 4), board.read(base + 0x1c), board.read(base + 0x20)) == (
-            pclk_mhz, 5 * pclk_mhz, pclk_mhz + 1)
+    assert board.read(RCU + 0x1c) & (3 << 21) == 0
+    assert board.read(PB) >> 24 == 0x66 and (board.read(PB + 4) >> 8) & 0xff == 0x66
     exmc = (0x5011, 0x0e03) if clock == 47999 else (0x1011, 0x0201)
     assert (board.read(0xA0000000), board.read(0xA0000004)) == exmc
     assert board.flushes >= 2 and board.saw_screen_label, "Reset did not reach the expected screen"
@@ -946,88 +1153,131 @@ def test_boot(board, recovery=False, muted=False, uart=False):
     assert board.read(0x40000000) == int(uart)
 
 
-def test_i2c(board, port):
-    base = (0x40005400, 0x40005800)[port]
-    slave = (0x5a, 0x38)[port]
+class GpioI2cSlave:
+    def __init__(self, clock_pin, data_pin, address, response):
+        self.scl_pin, self.sda_pin = 1 << clock_pin, 1 << data_pin
+        self.address, self.response = address, response
+        self.scl = self.sda = self.active = False
+        self.clock_stuck = self.pull_data_low = False
+        self.frames, self.read_acks = [], []
+        self.frame = bytearray()
+        self.clocks = self.byte = 0
+
+    def drive(self, levels):
+        scl = bool(levels & self.scl_pin) and not self.clock_stuck
+        sda = bool(levels & self.sda_pin)
+        if not scl:
+            self.pull_data_low = False
+        elif self.scl and sda != self.sda:
+            if sda and self.active:  # STOP
+                self.frames.append(bytes(self.frame))
+                self.active = False
+                self.pull_data_low = False
+            elif not sda:  # START
+                self.active = True
+                self.frame.clear()
+                self.clocks = self.byte = 0
+        elif self.active and not self.scl:
+            self.clock(sda)
+        self.scl, self.sda = scl, sda
+
+    def clock(self, sda):
+        index, bit = divmod(self.clocks, 9)
+        self.clocks += 1
+        if index and self.frame[0] == ((self.address << 1) | 1):
+            if bit == 8:
+                self.read_acks.append(not sda)
+            elif index <= len(self.response):
+                self.pull_data_low = not bool(self.response[index - 1] & (0x80 >> bit))
+        elif bit == 8:
+            self.pull_data_low = self.frame[0] >> 1 == self.address
+        else:
+            self.byte = (self.byte << 1) | int(sda)
+            if bit == 7:
+                self.frame.append(self.byte)
+                self.byte = 0
+
+
+def test_i2c(board, pins, address):
+    slave = GpioI2cSlave(*pins, address, bytes(range(0xa1, 0xa8)))
+    board.i2c_slaves.append(slave)
     bus, buffer = 0x2000e000, 0x2000e100
     prefix = "h1::board::I2cBus::"
+    stall_at_stop = False
+
+    def stall_stop(_cpu, _address, _size, _user):
+        if stall_at_stop:
+            slave.clock_stuck = True
+
+    stop = board.symbols[prefix + "stop()"]
+    board.cpu.hook_add(UC_HOOK_CODE, stall_stop, begin=stop, end=stop)
     board.call("h1::board::initialize()")
-    board.call(prefix + "I2cBus(h1::board::I2cPort)", bus, port)
-    assert board.read(RCU + 0x1c) & (1 << (21 + port))
-    assert (board.read(PB + 4 * port) >> (8 if port else 24)) & 0xff == 0xff
-    assert board.read(base + 4) == 60 and board.read(base + 0x1c) == 300 and board.read(base + 0x20) == 61
-
-    phase = "idle"
-    remaining = 0
-    sent = []
-    stops = []
-    stalled = False
-
-    def write_reg(_cpu, _access, address, _size, value, _user):
-        nonlocal phase
-        if address == base and value & 0x100:
-            assert phase == "idle"
-            phase = "start"
-        elif address == base and value & 0x200:
-            stops.append(remaining)
-            phase = "stopped"
-        elif address == base + 0x10:
-            if phase == "start":
-                phase = "address" if value >> 1 == slave else "nack"
-                assert bool(value & 1) == bool(remaining)
-            else:
-                assert phase == "transfer"
-                sent.append(value)
-
-    def read_reg(_cpu, _access, address, _size, _value, _user):
-        nonlocal phase, remaining
-        if address == base:
-            board.write(base, board.read(base) & ~0x300)  # Self-clearing START/STOP.
-        elif address == base + 0x14:
-            status = {"start": 1, "address": 2, "transfer": 0xc4, "stopped": 0x40, "nack": 0x400}
-            board.write(address, 0 if stalled else status.get(phase, 0))
-        elif address == base + 0x18:
-            if phase == "address":
-                if remaining:
-                    ctl = board.read(base)
-                    assert bool(ctl & 0x400) == (remaining > 1)
-                    assert bool(ctl & 0x800) == (remaining == 2)
-                phase = "transfer"
-            if phase == "stopped" and remaining == 0:
-                phase = "idle"
-            board.write(address, 0 if phase == "idle" else 3)
-        elif address == base + 0x10:
-            assert remaining > 0
-            assert bool(board.read(base) & 0x400) == (remaining > 3)
-            assert (phase == "stopped") == (remaining <= 2)
-            board.write(address, 0xa0 + remaining)
-            remaining -= 1
-
-    board.cpu.hook_add(UC_HOOK_MEM_WRITE, write_reg, begin=base, end=base + 0x20)
-    board.cpu.hook_add(UC_HOOK_MEM_READ, read_reg, begin=base, end=base + 0x20)
+    board.call(prefix + "I2cBus(unsigned int, unsigned int)", bus, *pins)
     write = prefix + "write(unsigned char, unsigned char const*, unsigned int)"
     read = prefix + "read(unsigned char, unsigned char*, unsigned int)"
     board.cpu.mem_write(buffer, b"abc")
-    assert not board.call(write, bus, slave ^ 1, buffer, 3)  # NACK
-    stalled = True
-    assert not board.call(write, bus, slave, buffer, 3)  # Missing start flag times out.
-    stalled = False
-    assert board.call(write, bus, slave, buffer, 3) and sent == list(b"abc")
+    assert not board.call(write, bus, address ^ 1, buffer, 3)
+    slave.clock_stuck = True
+    assert not board.call(write, bus, address, buffer, 3)
+    slave.clock_stuck = False
+    slave.drive(board.read(PB + 0x0c))
+    assert board.call(write, bus, address, buffer, 3)
+    assert slave.frames[-1] == bytes([address << 1]) + b"abc"
+    assert not board.call(read, bus, address, buffer, 0)
+    stall_at_stop = True
+    assert not board.call(write, bus, address, buffer, 3)
+    stall_at_stop = False
+    slave.clock_stuck = False
+    slave.drive(board.read(PB + 0x0c))
+    assert board.call(write, bus, address, buffer, 3)
     for count in (1, 2, 3, 4, 5, 6, 7):
-        remaining = count
-        assert board.call(read, bus, slave, buffer, count)
-        assert board.cpu.mem_read(buffer, count) == bytes(range(0xa0 + count, 0xa0, -1))
-        assert stops[-1] == min(2, count)
+        slave.read_acks.clear()
+        assert board.call(read, bus, address, buffer, count)
+        assert board.cpu.mem_read(buffer, count) == slave.response[:count]
+        assert slave.read_acks == [True] * (count - 1) + [False]
+
+
+def test_touchscreen_gpio(board, fixed_address=None):
+    address = fixed_address or 0x15
+    response, register, clear = {
+        0x15: (b"\x00\x00\x01\x00\x64\x00\xc8", b"\x00", b""),
+        0x38: (b"\x01\x00\x64\x00\xc8", b"\x02", b""),
+        0x5a: (b"\x06\x06\x0c\x48\x00\x01\xab", b"\xd0\x00", b"\xab"),
+        0x5d: (b"\x81\x00\x64\x00\xc8\x00", b"\x81\x4e", b"\x00"),
+    }[address]
+    slave = GpioI2cSlave(6, 7, address, response)
+    board.i2c_slaves.append(slave)
+    bus, touch, point = 0x2000e000, 0x2000e020, 0x2000e040
+    board.call("h1::board::initialize()")
+    board.call("h1::board::I2cBus::I2cBus(unsigned int, unsigned int)", bus, 6, 7)
+    slave.frames.clear()
+    board.call("h1::board::Touchscreen::Touchscreen(h1::board::I2cBus&)", touch, bus)
+    assert slave.frames == ([] if fixed_address else [b"\x70", b"\xba", b"\xb5", b"\x2b"])
+    slave.frames.clear()
+    read = "h1::board::Touchscreen::read(h1::board::TouchPoint&)"
+    assert board.call(read, touch, point)
+    assert (board.read(point), board.read(point + 4)) == (279, 100)
+    write_address = bytes([address << 1])
+    expected_frames = [write_address + register, bytes([(address << 1) | 1])]
+    if clear:
+        expected_frames.append(write_address + register + clear)
+    assert slave.frames == expected_frames
+    slave.response = bytes(len(response))
+    assert not board.call(read, touch, point)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("image", type=Path)
     parser.add_argument("--nm", default="arm-none-eabi-nm")
+    parser.add_argument("--touch-i2c-address", type=lambda value: int(value, 0),
+                        choices=(0x15, 0x38, 0x5a, 0x5d))
     args = parser.parse_args()
     outputs = Board(args.image, args.nm)
-    for port in (0, 1):
-        test_i2c(Board(args.image, args.nm), port)
+    for pins, address in (((6, 7), 0x15), ((10, 11), 0x38)):
+        test_i2c(Board(args.image, args.nm), pins, address)
+    test_touchscreen_gpio(Board(args.image, args.nm), args.touch_i2c_address)
+    print("GPIO I²C on both buses and touchscreen startup transactions and coordinates passed.")
     test_outputs(outputs)
     test_step_timing(Board(args.image, args.nm))
     test_fan_qualification(Board(args.image, args.nm))
@@ -1038,9 +1288,23 @@ def main():
     test_open_lid_heater_diagnostic(Board(args.image, args.nm))
     test_flash(outputs)
     test_display(outputs)
+    for words, probes, init in (
+        ([0xff, 0, 0x77, 0x96], [0xd3], [0x11, 0xf0]),
+        ([0xff, 0, 0x94, 0x88], [0xd3], [0xf7, 0xe0]),
+        ([0xff, 0, 0, 0xff], [0xd3], [0xb0, 0x36]),
+        ([0] * 4 + [1, 2, 3, 4, 5, 0, 0xff], [0xd3, 0x04], [0xb0, 0x36]),
+        ([0xff] * 4, [0xd3], [0x11, 0xf0]),
+        ([0] * 11, [0xd3, 0x04], [0x11, 0xf0]),
+    ):
+        test_display_initialization(Board(args.image, args.nm), words, probes, init)
     test_boot(Board(args.image, args.nm))
     test_boot(Board(args.image, args.nm), recovery=True)
     test_boot(Board(args.image, args.nm), muted=True)
+    test_startup_requires_power_on(Board(args.image, args.nm), (1 << 27) | (1 << 28))
+    test_startup_requires_power_on(Board(args.image, args.nm), 1 << 29)
+    test_startup_requires_power_on(Board(args.image, args.nm), 1 << 27, previous_format=True)
+    test_automatic_start_and_lid(Board(args.image, args.nm))
+    test_cancel_automatic_start(Board(args.image, args.nm))
     for fallback, reload in ((Board(args.image, args.nm, crystal=False), 47999),
                              (Board(args.image, args.nm, high_drive=False), 47999),
                              (Board(args.image, args.nm, pll=False), 7999)):
@@ -1048,6 +1312,7 @@ def main():
         assert fallback.read(0xE000E014) == reload
     test_filament_profile_flow(Board(args.image, args.nm))
     Board(args.image, args.nm).start_control_scenario()
+    Board(args.image, args.nm).start_control_scenario(reminder=False)
     Board(args.image, args.nm).start_control_scenario(fault="sensor")
     Board(args.image, args.nm).start_control_scenario(fault="over_temperature")
     print("ARM clocks, LCD, STEP, buzzer volume, journal, lid, fan PWM, isolated vent outputs, profile saving and heated touchscreen cycle passed.")

@@ -33,6 +33,7 @@ void initialize();
 [[noreturn]] void restart();
 std::uint32_t coreClockHz();
 bool startWatchdog();
+bool takePowerOnReset();
 void feedWatchdog();
 std::uint32_t milliseconds();
 void delay(std::uint32_t ms);

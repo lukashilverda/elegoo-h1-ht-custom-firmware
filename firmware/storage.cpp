@@ -6,17 +6,27 @@ namespace {
 using namespace journalFlash;
 constexpr std::uint32_t oldSignature = 0x48435431;
 constexpr std::uint32_t extendedSignature = 0x48435432;
-constexpr std::uint32_t configSignature = 0x48435433;
+constexpr std::uint32_t prePowerOnConfigSignature = 0x48435433;
+constexpr std::uint32_t previousConfigSignature = 0x48435434;
+constexpr std::uint32_t configSignature = 0x48435435;
 constexpr std::uint32_t checkpointSignature = 0x48434333;
 constexpr std::uint32_t erased = 0xffffffffu;
 // Flagged totals encode measured seconds for ordinary, unextended profiles.
 constexpr std::uint32_t exposureFlag = 1u << 31;
+constexpr std::uint32_t powerOnBlockedFlag = 1u << 30;
+static_assert(maxTimedSeconds < powerOnBlockedFlag);
 // Volume occupies bits 16..22 (0..100). Earlier records always cleared bit 23.
 constexpr unsigned continuousRotation = 1u << 23;
+// Earlier configuration records leave the reminder enabled.
+constexpr unsigned skipFilamentReminder = 1u << 16;
+// Zero in the spare bits preserves the settings of earlier firmware.
+constexpr unsigned rotationSpeedShift = 17;
+constexpr unsigned rotationRunsShift = 19;
 constexpr unsigned checkpointWords = 4;
 constexpr unsigned fullWords = 80;
 constexpr unsigned payloadAt = 5;
-constexpr unsigned configWords = 2 + savedProfileCount * 5 + FaultHistory::capacity;
+constexpr unsigned prePowerOnConfigWords = 2 + savedProfileCount * 5 + FaultHistory::capacity;
+constexpr unsigned configWords = prePowerOnConfigWords + 2;
 using Payload = std::array<std::uint32_t, configWords>;
 static_assert(payloadAt + configWords <= fullWords && fullWords % checkpointWords == 0);
 
@@ -32,21 +42,22 @@ std::uint32_t stateCrc(std::uint32_t sequence, unsigned seconds, unsigned total)
     return updateCrc(updateCrc(updateCrc(erased, sequence), seconds), total);
 }
 
-std::uint32_t fullCrc(std::uint32_t sequence, unsigned seconds, unsigned total, const Payload& data) {
+std::uint32_t fullCrc(std::uint32_t sequence, unsigned seconds, unsigned total, const Payload& data, unsigned words) {
     auto crc = stateCrc(sequence, seconds, total);
-    for (auto word : data) crc = updateCrc(crc, word);
+    for (unsigned i = 0; i < words; ++i) crc = updateCrc(crc, data[i]);
     return ~crc;
 }
 
 Payload pack(const Settings& s, const FaultHistory& faults) {
     Payload data{};
+    // Bit 11 held the experimental temperature unlock in older firmware.
     data[0] = s.profile | (s.fahrenheit ? 1u << 8 : 0u) | (s.rotation != Rotation::off ? 1u << 9 : 0u) |
-              (s.lidDetection ? 1u << 10 : 0u) | (s.highTemperature ? 1u << 11 : 0u) |
+              (s.lidDetection ? 1u << 10 : 0u) |
               (s.rotation == Rotation::continuous ? continuousRotation : 0u) |
               (s.soundMask << 12) | (s.volume << 16) | (s.displayTimeout << 24);
     data[1] = s.customTemperature | ((s.customMinutes / customTimeStepMinutes) << 8) |
               (s.customHumidity << 16) | (s.uartEnabled ? 1u << 24 : 0u) |
-              ((s.customMinimumMinutes / customTimeStepMinutes) << 25);
+              ((s.customHumidityHoldMinutes / customTimeStepMinutes) << 25);
     unsigned at = 2;
     for (const auto& item : s.filaments) {
         for (unsigned i = 0; i < profileNameLength; i += 4) {
@@ -55,20 +66,27 @@ Payload pack(const Settings& s, const FaultHistory& faults) {
             data[at++] = word;
         }
         data[at++] = item.temperature | ((item.minutes / customTimeStepMinutes) << 8) | (item.humidity << 16) |
-                     ((item.minimumMinutes / customTimeStepMinutes) << 24);
+                     ((item.humidityHoldMinutes / customTimeStepMinutes) << 24);
     }
     for (auto entry : faults.entries) data[at++] = entry;
+    const auto speed = (maxRotationSpeed - s.rotationSpeed) / rotationSpeedStep;
+    const auto runs = s.rotationRuns == defaultRotationRuns ? 0u : s.rotationRuns;
+    data[at++] = s.powerOnProfile | (s.lastProgram.profile << 8) |
+                 (s.filamentReminder ? 0u : skipFilamentReminder) |
+                 (speed << rotationSpeedShift) | (runs << rotationRunsShift);
+    data[at] = s.lastProgram.temperature | ((s.lastProgram.minutes / customTimeStepMinutes) << 8) |
+               (s.lastProgram.humidity << 16) | ((s.lastProgram.humidityHoldMinutes / customTimeStepMinutes) << 24);
     return data;
 }
 
-Settings unpack(const Payload& data, FaultHistory& faults) {
+Settings unpack(const Payload& data, FaultHistory& faults, bool powerOnSettings, bool humidityHoldSettings) {
     Settings s;
     s.profile = data[0] & 0xff;
     s.fahrenheit = data[0] & (1u << 8);
     s.rotation = data[0] & (1u << 9) ? Rotation::interval : Rotation::off;
     if (data[0] & continuousRotation) s.rotation = Rotation::continuous;
     s.lidDetection = data[0] & (1u << 10);
-    s.highTemperature = data[0] & (1u << 11);
+    s.highTemperature = data[0] & (1u << 11); // Used only to interpret older cycle records.
     s.soundMask = (data[0] >> 12) & 0xf;
     s.volume = (data[0] >> 16) & 0x7f;
     s.displayTimeout = data[0] >> 24;
@@ -76,7 +94,8 @@ Settings unpack(const Payload& data, FaultHistory& faults) {
     s.customMinutes = ((data[1] >> 8) & 0xff) * customTimeStepMinutes;
     s.customHumidity = (data[1] >> 16) & 0xff;
     s.uartEnabled = data[1] & (1u << 24);
-    s.customMinimumMinutes = (data[1] >> 25) * customTimeStepMinutes;
+    // Older records use the same fields for time at temperature, so start with early stop off.
+    if (humidityHoldSettings) s.customHumidityHoldMinutes = (data[1] >> 25) * customTimeStepMinutes;
     unsigned at = 2;
     for (auto& item : s.filaments) {
         for (unsigned i = 0; i < profileNameLength; i += 4) {
@@ -87,13 +106,27 @@ Settings unpack(const Payload& data, FaultHistory& faults) {
         item.temperature = program & 0xff;
         item.minutes = ((program >> 8) & 0xff) * customTimeStepMinutes;
         item.humidity = (program >> 16) & 0xff;
-        item.minimumMinutes = (program >> 24) * customTimeStepMinutes;
+        if (humidityHoldSettings) item.humidityHoldMinutes = (program >> 24) * customTimeStepMinutes;
     }
     for (auto& entry : faults.entries) entry = data[at++];
+    if (powerOnSettings) {
+        const auto profiles = data[at++];
+        const auto program = data[at];
+        s.powerOnProfile = profiles & 0xff;
+        s.filamentReminder = !(profiles & skipFilamentReminder);
+        s.rotationSpeed = maxRotationSpeed - ((profiles >> rotationSpeedShift) & 3u) * rotationSpeedStep;
+        const auto runs = (profiles >> rotationRunsShift) & 7u;
+        if (runs) s.rotationRuns = runs;
+        s.lastProgram = {program & 0xff, ((program >> 8) & 0xff) * customTimeStepMinutes,
+                         (program >> 16) & 0xff, humidityHoldSettings ? (program >> 24) * customTimeStepMinutes : 0,
+                         (profiles >> 8) & 0xff};
+    }
     return s;
 }
 
 void readTotal(SavedCycle& cycle, std::uint32_t stored) {
+    cycle.powerOnBlocked = (stored & powerOnBlockedFlag) != 0;
+    stored &= ~powerOnBlockedFlag;
     cycle.effectiveSeconds = (stored & exposureFlag) ? stored & ~exposureFlag : 0;
     cycle.totalSeconds = (stored & exposureFlag) ? cycle.settings.durationSeconds() : stored;
 }
@@ -194,19 +227,23 @@ SavedCycle Journal::load() {
                 }
                 continue;
             }
-            if (header != oldSignature && header != extendedSignature && header != configSignature) continue;
+            const bool currentConfig = header == configSignature;
+            const bool powerOnSettings = currentConfig || header == previousConfigSignature;
+            const bool fullConfig = powerOnSettings || header == prePowerOnConfigSignature;
+            if (header != oldSignature && header != extendedSignature && !fullConfig) continue;
             const auto sequence = read(word + 1);
             const auto difference = sequence - sequence_;
             SavedCycle cycle{};
             FaultHistory events{};
-            if (header == configSignature) {
+            if (fullConfig) {
                 if (word + fullWords > end) continue;
                 Payload data{};
-                for (unsigned i = 0; i < data.size(); ++i) data[i] = read(word + payloadAt + i);
+                const auto words = powerOnSettings ? configWords : prePowerOnConfigWords;
+                for (unsigned i = 0; i < words; ++i) data[i] = read(word + payloadAt + i);
                 cycle.seconds = read(word + 2);
                 const auto stored = read(word + 3);
-                if (read(word + 4) != fullCrc(sequence, cycle.seconds, stored, data)) continue;
-                cycle.settings = unpack(data, events);
+                if (read(word + 4) != fullCrc(sequence, cycle.seconds, stored, data, words)) continue;
+                cycle.settings = unpack(data, events, powerOnSettings, currentConfig);
                 if (!cycle.settings.valid()) continue;
                 readTotal(cycle, stored);
                 if (!validTimes(cycle)) continue;
@@ -223,14 +260,20 @@ SavedCycle Journal::load() {
                 fullAt_ = word;
                 sequence_ = sequence;
                 found_ = true;
-                haveConfiguration_ = header == configSignature;
+                haveConfiguration_ = currentConfig;
                 result = cycle;
                 faults_ = events;
             }
-            if (header == configSignature) word += fullWords - checkpointWords;
+            if (fullConfig) word += fullWords - checkpointWords;
         }
         if (page == page_) next_ = used;
     }
+    // Exposure at an experimental setpoint cannot qualify a cycle resumed at 85 °C.
+    if (result.settings.targetCelsius() > regularTemperatureLimit ||
+        result.settings.lastProgram.temperature > regularTemperatureLimit) {
+        result.effectiveSeconds = 0;
+    }
+    result.settings.setHighTemperature(false);
     return result;
 }
 
@@ -254,8 +297,9 @@ bool Journal::save(SavedCycle cycle, const FaultHistory& faults) {
         same = false;
     }
 
-    const auto stored = cycle.effectiveSeconds && cycle.totalSeconds == cycle.settings.durationSeconds()
+    auto stored = cycle.effectiveSeconds && cycle.totalSeconds == cycle.settings.durationSeconds()
         ? exposureFlag | cycle.effectiveSeconds : cycle.totalSeconds;
+    if (cycle.powerOnBlocked) stored |= powerOnBlockedFlag;
     bool committed;
     if (same) {
         committed = program(word + 1, cycle.seconds) && program(word + 2, stored) &&
@@ -268,7 +312,7 @@ bool Journal::save(SavedCycle cycle, const FaultHistory& faults) {
         }
         committed = program(word + 1, sequence) && program(word + 2, cycle.seconds) &&
                     program(word + 3, stored) &&
-                    program(word + 4, fullCrc(sequence, cycle.seconds, stored, data)) &&
+                    program(word + 4, fullCrc(sequence, cycle.seconds, stored, data, configWords)) &&
                     program(word, configSignature);
         if (committed) {
             fullAt_ = word;

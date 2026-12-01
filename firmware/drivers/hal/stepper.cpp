@@ -15,9 +15,10 @@ constexpr unsigned irq = 50;
 constexpr std::uint16_t stepHighUs = 40;
 constexpr unsigned minimumLeadUs = 16;
 constexpr unsigned initialStepsPerSecond = 125;
-constexpr unsigned targetStepsPerSecond = 500;
+constexpr unsigned fullStepsPerSecond = 500;
 constexpr unsigned accelerationMs = 650;
 volatile bool running;
+unsigned targetStepsPerSecond;
 bool high;
 std::uint16_t plannedRise;
 std::uint32_t startedAt;
@@ -78,12 +79,16 @@ void emergencyStop() {
     setStepHigh(false);
 }
 
-void setRotating(bool rotate) {
-    if (rotate == running) return;
+void setRotating(bool rotate, unsigned speedPercent) {
     if (!rotate) {
-        emergencyStop();
+        if (running) emergencyStop();
         return;
     }
+    const auto speed = speedPercent < 50 ? 50u : (speedPercent > 100 ? 100u : speedPercent);
+    const auto target = fullStepsPerSecond * speed / 100;
+    if (running && target == targetStepsPerSecond) return;
+    if (running) emergencyStop();
+    targetStepsPerSecond = target;
     startedAt = milliseconds();
     plannedRise = static_cast<std::uint16_t>(1000000 / initialStepsPerSecond);
     high = false;
