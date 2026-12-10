@@ -1,75 +1,138 @@
 # ELEGOO H1 HT Custom Firmware
 
-Full replacement firmware for the **ELEGOO H1 HT filament dryer**. Run the dryer from its built-in touchscreen, save a program for each filament, and see how temperature and humidity change during a cycle.
+An open-source replacement firmware for the **ELEGOO H1 HT filament dryer**. Get more control over your drying cycles, create custom filament profiles, and monitor temperature and humidity directly from the built-in touchscreen.
 
-**[Install the firmware](#install) · [Explore the features](#what-you-can-do) · [Build from source](#build-from-source) · [Join the community](#join-the-community)**
+**Current release: [Beta 0.20](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/releases/tag/Beta-0.20)** · December 10, 2026 · [MIT License](LICENSE)
+
+**[Download](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/releases/tag/Beta-0.20) · [Installation](#installation) · [Features](#features) · [Screenshots](#screenshots) · [Build from source](#build-from-source) · [Community](#community)**
 
 <p align="center">
-  <img src="docs/images/home-drying.png" width="480" alt="Beta 0.19 Home during a PETG-CF drying cycle with humidity control">
+  <img src="docs/images/home-drying.png" width="480" alt="Home screen during a humidity-controlled PETG-CF drying cycle">
 </p>
 
-## What you can do
+## What's new in Beta 0.20
 
-Beta 0.20 adds drying times from 30 minutes to 96 hours. Tap the duration in **Time** to choose 8, 24, 48, 72 or 96 hours, then adjust in 30-minute steps. The same picker sets the maximum run time for humidity drying. **Settings → Experimental → Precision thermostat** tapers heater output near the setpoint. It is off by default. The intended band at 55 °C is 53–57 °C after warm-up, pending measurement on the dryer.
+- **Up to 96 hours of drying** — quick presets for 8, 24, 48, 72 and 96 hours, adjustable in 30-minute increments.
+- **Extended humidity-controlled drying** — longer maximum durations and hold times, including custom profiles.
+- **Experimental precision thermostat** — tapers heater output near the target temperature using both temperature sensors. Disabled by default.
+- **Improved power-loss recovery** — fixes checkpoint handling during continuous spool rotation and preserves compatibility with older time records ([#2](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/issues/2), [#8](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/issues/8)).
 
-Beta 0.19 uses GPIO-driven I²C for the touchscreen and chamber sensor following a report of an unresponsive touchscreen in Beta 0.18.
+[Full release notes and downloads](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/releases/tag/Beta-0.20) · [All releases](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/releases)
 
-- **Dry by time or humidity.** In humidity mode, set a target and a maximum run time, then choose **Time near goal** in 30-minute steps. For a target of 20% RH and a hold time of two hours, drying ends early after two continuous hours at 22% RH or lower. A reading above that range, an interruption or a restart resets the humidity timer. **No early stop** runs until the maximum duration. With lid detection enabled, opening the lid pauses drying and closing it resumes the remaining time. After upgrading, existing profiles keep their humidity target and maximum duration. Set **Time near goal** to enable early stop.
-- **Save your filament settings.** **Temperature** and **Time** save changes automatically. Open **Filament → My profiles → Save current as preset** to name and keep that program. Pause a drying cycle to edit its options, including the manual fan. Changing the total time counts the time already spent drying.
-- **Start drying at power-on.** In **Settings → Start on power-on**, choose a startup preset to run from the beginning, or **Continue last program** to resume an interrupted cycle or repeat your last run. The dryer shows the program name and a ten-second countdown with a **Cancel** button. Automatic startup is off by default and waits for a closed lid and valid sensor readings. A saved cycle that was paused manually or by a fault requires a manual start.
-- **See how a cycle is going.** Track chamber temperature, heater temperature and relative humidity during the active cycle. Its graph stays available on the finish screen and Home until the next fresh start or power-off. A saved cycle can be resumed from the touchscreen after a restart.
-- **Control the dryer from the touchscreen.** Under **Options → Spool rotation**, choose **Off**, **Continuous** at 50%, 75% or 100% speed, or **Interval** with one to five one-minute runs per ten minutes. The same page has **Secure filament reminder**. Set manual fan speed under **Options** and lid detection, screen timeout and sounds under **Settings**.
-- **Temporarily unlock a higher drying temperature.** Under **Settings → Experimental → Maximum drying temperature**, unlock up to 100 °C. P02 is suppressed while unlocked, and heating switches off when either temperature sensor reaches 100 °C. Restarting restores the 85 °C limit and P02.
-- **Troubleshoot on the device.** Check live sensor readings, run component tests and review a persistent error log.
+## Features
+
+| Feature | Description |
+| --- | --- |
+| Timed drying | Set a drying duration from 30 minutes to 96 hours. |
+| Humidity-controlled drying | Set a humidity target, hold time and maximum duration. |
+| Custom filament profiles | Save and reuse your own drying programs. |
+| Live drying graphs | Monitor chamber temperature, heater temperature and relative humidity. |
+| Power-loss recovery | Resume a saved drying cycle after a restart. |
+| Start on power-on | Select a startup program or continue the last program; disabled by default. |
+| Spool rotation | Off, continuous or interval rotation, with adjustable speed in continuous mode. |
+| Fan control | Manually adjust fan speed. |
+| Touchscreen settings | Configure lid detection, sounds and screen timeout. |
+| Diagnostics | Live sensor readings, component tests and a persistent error log. |
+| Experimental UART | Stream temperature, humidity and dryer status to an external serial terminal. |
+
+<details>
+<summary><strong>How drying modes, profiles and recovery work</strong></summary>
+
+### Humidity-controlled drying
+
+Set a target relative humidity, maximum duration and **Time near goal**. For example, a target of 20% RH with a two-hour hold ends drying after two continuous hours at 22% RH or lower.
+
+A reading above that range, an interruption or a restart resets the hold timer. **No early stop** runs until the maximum duration. Existing profiles retain their humidity targets and maximum durations after an upgrade; set **Time near goal** to enable early stopping.
+
+With lid detection enabled, opening the lid pauses drying and closing it resumes the remaining time.
+
+### Profiles and cycle editing
+
+Temperature and time changes are saved automatically. To save a named program, go to **Filament → My profiles → Save current as preset**.
+
+Pause an active cycle to edit its options, including the manual fan. Changing the total duration accounts for the time already spent drying.
+
+### Startup and recovery
+
+**Settings → Start on power-on** offers a startup preset or **Continue last program**. The latter resumes an interrupted cycle or repeats the last run. Automatic startup is off by default, requires a closed lid and valid sensor readings, and shows a ten-second countdown with a Cancel button. A manually paused or fault-paused cycle requires a manual start.
+
+### Graphs and rotation
+
+The latest graph is accessible on the finish screen and under **Home → Graph**. Pausing and resuming preserves measurements; starting a fresh cycle or powering off clears the graph stored in RAM.
+
+**Options → Spool rotation** offers continuous rotation at 50%, 75% or 100% speed, or interval rotation with one to five one-minute runs per ten minutes. A secure-filament reminder is also available.
+
+</details>
+
+<details>
+<summary><strong>Experimental features</strong></summary>
+
+- **Precision thermostat:** uses both heater and chamber temperature measurements and reduces heating pulses near the setpoint. At 55°C, the intended band is 53–57°C after warm-up; this has not yet been validated on physical hardware.
+- **UART telemetry:** see the [UART documentation](docs/uart-experiment.md) for wiring, serial settings and telemetry fields.
+- **Extended temperature settings:** experimental temperature limits differ from the factory settings and have not been fully validated. Use the standard temperature limit for normal operation.
+
+Experimental features are not a substitute for hardware safety protections.
+
+</details>
+
+## Screenshots
 
 <p align="center">
-  <img src="docs/images/profile.png" width="320" alt="Two-column view of saved filament profiles with a checkmark on the selected profile">
-  <img src="docs/images/humidity-drying.png" width="320" alt="Humidity drying settings with a six-hour maximum, a 20% RH target and a two-hour hold">
+  <img src="docs/images/profile.png" width="320" alt="Custom filament profiles">
+  <img src="docs/images/humidity-drying.png" width="320" alt="Humidity-controlled drying settings">
   <br>
-  <img src="docs/images/drying-graph.png" width="320" alt="Drying graph with separate traces for chamber temperature, heater temperature and relative humidity">
-  <img src="docs/images/diagnostics.png" width="320" alt="Live sensor readings and controls for the full self-test and individual component tests">
-  <br><sub>Beta 0.19 touchscreen previews with example readings.</sub>
+  <img src="docs/images/drying-graph.png" width="320" alt="Temperature and humidity graph">
+  <img src="docs/images/diagnostics.png" width="320" alt="Live diagnostics and component tests">
+  <br>
+  <sub>Beta 0.19 touchscreen previews with example readings.</sub>
 </p>
 
-[Browse Beta 0.19 screenshots](docs/images/) · [Beta 0.18 notes](docs/beta-0.18.md) · [Beta 0.17 notes](docs/beta-0.17.md)
+[Browse all screenshots](docs/images/)
 
-**Experimental UART** streams temperature, humidity and dryer status to a serial terminal. Enable it under **Settings → Experimental → UART**, confirm the restart and connect at **9600 baud, 8N1**. [Wiring, telemetry fields and messages](docs/uart-experiment.md)
+## Installation
 
-## Install
+### Compatibility
 
-**Supported hardware** · ELEGOO H1 HT with mainboard **SPA001-MB V1.2** and microcontroller **GD32F303VET6**.
+| Component | Requirement |
+| --- | --- |
+| Dryer | ELEGOO H1 HT |
+| Mainboard | SPA001-MB V1.2 |
+| Microcontroller | GD32F303VET6 |
+| Factory firmware preparation | ELEGOO v1.2.5 |
+| Update media | FAT32-formatted microSD card |
 
-The firmware is in beta. Physical validation of heating, fault handling and recovery is ongoing.
+> [!WARNING]
+> This is unofficial beta firmware. Physical validation of heating, fault handling, recovery and long-duration operation is ongoing. Unplug the dryer before opening its bottom cover, supervise test cycles, and keep a copy of the factory firmware.
 
-1. First update the dryer to the official firmware **v1.2.5**. Download the [official v1.2.5 firmware ZIP](https://wiki.elegoo.com/h1-ht/h1_ht_dryer_mcu_elegoo_spa001__v1.2.5.zip), prepare a FAT32 microSD card with the files from the ZIP, then follow [ELEGOO’s firmware update guide](https://wiki.elegoo.com/en/filament-dryer/h1-ht/firmware-update-guide). Unplug the dryer before opening the bottom cover.
-2. After the official update, check **Settings → About** and confirm the firmware version is **v1.2.5** before continuing.
-3. For Beta 0.20, [build the microSD update ZIP from source](#build-from-source). The repository also contains the [Beta 0.18 update ZIP](downloads/ELEGOO_H1_HT_Beta_0.18.zip). [Beta 0.18 notes and checksum](docs/beta-0.18.md)
-4. Extract `ELEGOO_DryerBox.bin` from the custom ZIP to the root of an empty FAT32 microSD card. This is the only file needed for the custom update. Follow the same update guide to install it.
-5. After restarting, check that **Settings → About** shows the beta version you installed. To turn the spool throughout drying, select **Options → Spool rotation → Continuous** before starting. Stay with the dryer during your first test cycle.
+### 1. Prepare the dryer
 
-### Return to factory firmware
+1. Download the [official ELEGOO v1.2.5 firmware ZIP](https://wiki.elegoo.com/h1-ht/h1_ht_dryer_mcu_elegoo_spa001__v1.2.5.zip).
+2. Prepare a FAT32 microSD card using the files from the ZIP and follow the [official firmware update guide](https://wiki.elegoo.com/en/filament-dryer/h1-ht/firmware-update-guide).
+3. Confirm **Settings → About** shows v1.2.5 before installing custom firmware for the first time.
 
-Keep a copy of the [official v1.2.5 firmware ZIP](https://wiki.elegoo.com/h1-ht/h1_ht_dryer_mcu_elegoo_spa001__v1.2.5.zip). To return to the factory firmware, prepare the card with the files from that ZIP and follow [ELEGOO’s firmware update guide](https://wiki.elegoo.com/en/filament-dryer/h1-ht/firmware-update-guide).
+### 2. Install the custom firmware
 
-## Join the community
+1. Download **ELEGOO_H1_HT_Beta_0.20.zip** from the [Beta 0.20 release](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/releases/tag/Beta-0.20).
+2. Extract `ELEGOO_DryerBox.bin` to the root of an empty FAT32 microSD card. No other file is required for the custom update.
+3. Follow the same [ELEGOO update procedure](https://wiki.elegoo.com/en/filament-dryer/h1-ht/firmware-update-guide).
+4. After restarting, verify **Settings → About → Beta 0.20**.
 
-**Give the repo a ⭐** if you use the firmware or want to follow the project. To get notified about new builds, use **Watch → Custom → Releases**.
+Prefer to compile it yourself? See [Build from source](#build-from-source).
 
-- **Request a feature.** Tell us what you want to do on the dryer and when it would help. [Open a feature request](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/issues/new?title=Feature%20request%3A%20)
-- **Share your experience or report a bug.** Tell us which firmware version you used, what you tried and what happened. A photo or an error code helps when you have one. [Browse issues](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/issues)
-- **Contribute a change.** Pull requests for firmware fixes, touchscreen improvements, tests and documentation are welcome. For larger changes, open an issue so we can discuss the approach. [Pull requests](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/pulls)
+<details>
+<summary><strong>Return to factory firmware</strong></summary>
 
-## Development and license
+Download the [official v1.2.5 firmware ZIP](https://wiki.elegoo.com/h1-ht/h1_ht_dryer_mcu_elegoo_spa001__v1.2.5.zip), prepare a microSD card with the files from that ZIP, and follow [ELEGOO's firmware update guide](https://wiki.elegoo.com/en/filament-dryer/h1-ht/firmware-update-guide).
 
-The firmware is written in C++17 and uses LVGL 8.3.11. It includes host tests for cycle logic and settings, a touchscreen preview, and register-level emulation for the ARM firmware.
+</details>
 
-The project source is MIT-licensed. [MIT License](LICENSE)
+## Build from source
 
-### Build from source
+The firmware is written in C++17 and uses LVGL 8.3.11.
 
-On Linux or WSL, install GNU Make, Git, GNU binutils, Python 3 and a C++17 compiler. For the device build, install the `arm-none-eabi` GCC toolchain and newlib with `libc_nano`.
+On Linux or WSL, install Git, GNU Make, GNU binutils, Python 3 and a C++17 compiler. Device builds additionally require the `arm-none-eabi` GCC toolchain and newlib with `libc_nano`.
 
-Run these commands from the repository root.
+Run from the repository root:
 
 ```sh
 git clone --depth 1 --branch v8.3.11 https://github.com/lvgl/lvgl.git lvgl
@@ -79,20 +142,75 @@ make preview
 make package
 ```
 
-The update package is written to `firmware/build/ELEGOO_H1_HT_Beta_0.20.zip`. `make test` runs the cycle and journal tests and only needs the host tools. `make preview` runs the LVGL interface on the host and writes PPM screenshots to `firmware/build/`.
+| Command | Purpose |
+| --- | --- |
+| `make test` | Run host cycle and journal tests. |
+| `make preview` | Run the LVGL interface on the host and generate PPM screenshots. |
+| `make package` | Build and package the microSD firmware update. |
 
-Set `LVGL_DIR` on the Make command line if LVGL is installed elsewhere. Use `NEWLIB_SYSROOT` if your newlib headers and libraries are installed in a separate sysroot.
+Output: `firmware/build/ELEGOO_H1_HT_Beta_0.20.zip`
 
-If you know the touchscreen's 7-bit I²C address, build with `make package TOUCH_I2C_ADDRESS=0x15`, substituting your board's address. The supported addresses are `0x15`, `0x38`, `0x5a` and `0x5d`. The firmware uses that controller directly after reset, and the package goes in `build/touch-<address>/`. Standard builds detect the controller at startup.
+<details>
+<summary><strong>Advanced build options and hardware compatibility</strong></summary>
 
-The LCD driver reads the panel ID over the parallel bus at startup. It supports ST7796, ILI9488 and the factory initialization sequence for ID `0x00FF`. If the ID is unrecognized, the driver uses the ST7796 sequence. The GPIO I²C driver recovers a stuck bus and reports a failed transaction if the bus cannot complete its STOP condition.
+Set `LVGL_DIR` if LVGL is installed elsewhere, or `NEWLIB_SYSROOT` if newlib is installed in a separate sysroot.
 
-With Unicorn 2.1.4 installed, run the register tests from `firmware/`.
+Standard builds detect the touchscreen controller at startup. For a known 7-bit I²C address, use:
+
+```sh
+make package TOUCH_I2C_ADDRESS=0x15
+```
+
+Supported addresses: `0x15`, `0x38`, `0x5a` and `0x5d`. Fixed-address packages are written to `build/touch-<address>/`.
+
+The LCD driver reads the panel ID at startup and supports ST7796, ILI9488 and the factory initialization sequence for ID `0x00FF`. Unknown IDs fall back to ST7796.
+
+Since Beta 0.19, the touchscreen and chamber sensor use GPIO-driven I²C following a report of an unresponsive touchscreen in Beta 0.18. The driver recovers a stuck bus and reports failed transactions if a STOP condition cannot be completed.
+
+</details>
+
+## Testing and development status
+
+| Verification | Beta 0.20 status |
+| --- | --- |
+| ARM build and package checks | Passed |
+| Host cycle and journal tests | Passed |
+| LVGL touchscreen tests | Passed |
+| Cortex-M4 register emulation | Passed |
+| Physical long-duration test | Pending |
+| Physical thermostat accuracy measurements | Pending |
+
+Automated tests cover simulated 96-hour drying, 30-second recovery checkpoints, long humidity holds, legacy time records and motor stop/restart around flash erase operations. These tests do not establish physical safety or temperature accuracy.
+
+<details>
+<summary><strong>Run hardware emulation tests</strong></summary>
+
+With Unicorn 2.1.4 installed, run from `firmware/`:
 
 ```sh
 python3 hardware_test.py build/h1ht-beta-0.20.bin
 ```
 
-For a fixed-address build, pass its binary and the same address with `--touch-i2c-address`.
+For fixed-address builds, pass the corresponding binary and the same address using `--touch-i2c-address`.
 
-Beta 0.20 passed the ARM build and package checks, host cycle and journal tests, LVGL touchscreen tests and Cortex-M4 register emulation. Tests cover a simulated 96-hour cycle with recovery checkpoints, long humidity holds, legacy records and motor stop/restart around a flash erase. Physical validation of the temperature band and long-duration operation is pending.
+</details>
+
+## Documentation
+
+- [Release notes and downloads](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/releases)
+- [Touchscreen screenshots](docs/images/)
+- [UART telemetry documentation](docs/uart-experiment.md)
+- [Beta 0.18 notes and checksum](docs/beta-0.18.md) · [Archived Beta 0.18 ZIP](downloads/ELEGOO_H1_HT_Beta_0.18.zip) (unstable)
+- [Beta 0.17 notes](docs/beta-0.17.md)
+
+## Community
+
+If you find this firmware useful, consider **starring the repository**. To receive release notifications, select **Watch → Custom → Releases**.
+
+- [Request a feature](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/issues/new?title=Feature%20request%3A%20)
+- [Report a bug or share feedback](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/issues) — include the firmware version, steps to reproduce and any relevant photos or error codes.
+- [Contribute via pull requests](https://github.com/lukashilverda/elegoo-h1-ht-custom-firmware/pulls) — firmware, UI, tests and documentation improvements are welcome. For larger changes, open an issue first.
+
+## License
+
+The project source is released under the [MIT License](LICENSE). This is an independent community project and is not official ELEGOO firmware.
