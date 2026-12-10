@@ -1,6 +1,6 @@
 # Minor improvements: plan
 
-**Status.** Proposal, not implemented. Written 2026-12-03 against the Beta 0.19 source. Each item is independent unless noted. For automatic humidity-triggered runs, see [AUTO_MAINTAIN.md](AUTO_MAINTAIN.md).
+**Status.** Written against Beta 0.19. Beta 0.20 implements items 2, 7 and 8. For item 9 it supports up to 96 hours with quick choices and 30-minute adjustments. The custom humidity hold uses a spare option bit so it can reach 95 h 30 min. The sections below preserve the original proposals. For automatic humidity-triggered runs, see [AUTO_MAINTAIN.md](AUTO_MAINTAIN.md).
 
 ## Summary
 

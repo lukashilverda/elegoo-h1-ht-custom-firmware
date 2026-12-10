@@ -9,7 +9,7 @@ enum class Page {
     boot, home, options, settings, presets, start, units, about, reset, stop,
     finished, fault, lid, diagnostics, chamber, recovery, waitForSensors, storageError, controlUnavailable, tooHot, custom, experimental,
     unlock, sound, display, faultLog, selfTest, testUnavailable, graph, profileName, profileProgram, deleteProfile, temperature, profileLimit,
-    temperatureLimit, uartMessages, uartRestart, powerOnSettings, powerOnWait, spoolRotation, fanControl,
+    temperatureLimit, uartMessages, uartRestart, powerOnSettings, powerOnWait, spoolRotation, fanControl, durationPicker,
 };
 
 enum class Action : unsigned {
@@ -23,7 +23,8 @@ enum class Action : unsigned {
     presetBase = 64, profileEditBase = 96, testBase = 112,
     uartToggle = 128, uartMessages, temperatureLimit, setHumidityHold,
     powerOnSettings, powerOnOff, powerOnLast, choosePowerOnProfile, filamentReminder,
-    rotationOff, rotationInterval, rotationContinuous, rotationSpeed, rotationRuns, fanControl
+    rotationOff, rotationInterval, rotationContinuous, rotationSpeed, rotationRuns, fanControl, precisionHeat,
+    chooseDuration, shorterTime, longerTime, time8h, time24h, time48h, time72h, time96h
 };
 
 struct Readings {
@@ -96,7 +97,6 @@ private:
     unsigned sliderValue_ = 0;
     lv_obj_t* fanValue_ = nullptr;
     lv_obj_t* temperatureSlider_ = nullptr;
-    lv_obj_t* timeSlider_ = nullptr;
     lv_obj_t* rotationValue_ = nullptr;
     lv_obj_t* lid_ = nullptr;
     lv_obj_t* filamentReminder_ = nullptr;

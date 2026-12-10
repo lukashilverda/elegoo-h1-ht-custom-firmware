@@ -23,7 +23,7 @@ inline constexpr unsigned customTemperatureMin = 45;
 inline constexpr unsigned customTemperatureStep = 5;
 inline constexpr unsigned customTemperatureDefault = 55;
 inline constexpr unsigned customTimeStepMinutes = 30;
-inline constexpr unsigned customTimeMaxMinutes = 12 * 60;
+inline constexpr unsigned customTimeMaxMinutes = 96 * 60;
 inline constexpr unsigned customTimeDefaultMinutes = presetSeconds / 60;
 
 inline constexpr unsigned regularTemperatureLimit = 85;
@@ -90,6 +90,7 @@ struct Settings {
     DryingProgram lastProgram{};
     unsigned rotationSpeed = maxRotationSpeed;
     unsigned rotationRuns = defaultRotationRuns;
+    bool precisionHeat = false;
 
     bool custom() const { return profile == customProfile; }
     bool named() const { return profile >= firstSavedProfile; }

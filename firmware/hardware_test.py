@@ -388,9 +388,12 @@ def test_filament_profile_flow(board):
         (240, 198),  # 65 °C on the quick-temperature slider
         (61, 34),    # Back after temperature autosave
         (390, 185),  # Home → Set time
-        (225, 182),  # 6 hours, saved without an Apply button
+        (225, 182),  # Open the duration picker.
+        (424, 213),  # 96 h shortcut.
+        (68, 120),   # Fine tune to 95 h 30 min.
+        (200, 281),  # Done, return to drying options.
         (350, 87),  # Humidity drying with the default 20% RH goal
-        (428, 296),  # Longest hold time below the six-hour maximum
+        (434, 296),  # Longest hold time below the selected maximum
         (61, 34),    # Back
         (177, 270),  # Home → Filament
         (350, 88),   # My profiles
@@ -437,7 +440,7 @@ def test_filament_profile_flow(board):
             name = board.cpu.mem_read(slot, 16).split(b"\x00")[0]
             program = board.read(slot + 16)
             saved.append((bytes(name), program & 0xff, (program >> 8) & 0xff, (program >> 16) & 0xff, program >> 24))
-    assert saved == [(b"q", 65, 12, 20, 11), (b"q", 85, 12, 20, 11)], saved
+    assert saved == [(b"q", 65, 191, 20, 190), (b"q", 85, 191, 20, 190)], saved
     assert first_touch is not None
     assert not board.heating
 
@@ -587,6 +590,15 @@ def test_outputs(board):
     board.heat_enabled_by_test = True
     assert not board.tick(13, fan_pulse=True) & MOTOR_DISABLED
     assert board.read(FAN_COMPARE) == NORMAL_PWM and board.heating
+
+    board.hw("inhibitHeat()")
+    board.hw("stopMotorForFlash()")
+    assert board.tick(13, fan_pulse=True) & MOTOR_DISABLED
+    assert not board.heating and not board.read(STEP_TIMER)
+    assert board.call("h1::cold::journalFlash::erase(unsigned int)", 1)
+    assert board.tick(14, fan_pulse=True) & MOTOR_DISABLED
+    board.publish(14, fan=True, motor=True)
+    assert not board.tick(14) & MOTOR_DISABLED and board.read(STEP_TIMER)
 
     board.heat_enabled_by_test = False
     board.write(PA + 8, LID_OPEN)

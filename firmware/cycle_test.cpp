@@ -497,7 +497,7 @@ void testExtendedCustomStorage() {
     flash[3] = 0x3ce259d0;
     Journal journal;
     auto saved = journal.load();
-    assert(saved.settings.targetCelsius() == 85 && saved.seconds == 43197);
+    assert(saved.settings.targetCelsius() == 85 && saved.seconds == 43197 && saved.settings.customMinutes == 720);
 
     saved.settings.customTemperature = 95;
     saved.settings.customMinutes = 450;
@@ -553,7 +553,62 @@ void testExtendedCustomStorage() {
     flash[3] = ~crc;
     const auto migrated = reloaded.load();
     assert(migrated.settings.custom() && migrated.settings.targetCelsius() == 85);
-    assert(!migrated.settings.highTemperature);
+    assert(!migrated.settings.highTemperature && migrated.settings.customMinutes == 30);
+}
+
+void testLongProgram() {
+    flash.fill(erased);
+    Journal journal;
+    journal.load();
+    Cycle cycle;
+    cycle.selectCustom(55, 96 * 60, 20, 95 * 60 + 30);
+    assert(cycle.seconds() == 96 * 3600 && cycle.settings.custom());
+    cycle.selectCustom(60, 96 * 60 + 30);
+    assert(cycle.settings.targetCelsius() == 55 && cycle.seconds() == 96 * 3600);
+    assert(!cycle.settings.precisionHeat);
+    cycle.settings.precisionHeat = true;
+    cycle.settings.rotation = Rotation::continuous;
+    assert(cycle.saveProfile(0, {"Long print", 55, 96 * 60, 20, 95 * 60 + 30}));
+    auto inputs = ready;
+    inputs.thermistorTenths = 540;
+    inputs.humidityTenths = 600;
+    assert(cycle.start(0, inputs) == StartResult::started);
+    assert(journal.save(cycle.snapshot()));
+    unsigned preparations = 0;
+    for (unsigned seconds = 30; seconds < 96 * 3600; seconds += 30) {
+        cycle.update(seconds * 1000, inputs);
+        assert(cycle.running() && cycle.outputs(seconds * 1000).motor);
+        if (journal.needsPreparation()) {
+            assert(journal.prepareNextPage());
+            ++preparations;
+        }
+        assert(journal.canSaveWithoutErase() && journal.save(cycle.snapshot()));
+        if (seconds % 3600 == 0 || seconds == 96 * 3600 - 30) {
+            Journal reboot;
+            auto restored = reboot.load();
+            assert(restored.seconds == 96 * 3600 - seconds && restored.settings.precisionHeat);
+            assert(restored.settings.customHumidityHoldMinutes == 5730);
+            assert(restored.settings.filaments[0].minutes == 5760);
+            assert(restored.settings.filaments[0].humidityHoldMinutes == 5730);
+            assert(restored.settings.lastProgram.minutes == 5760 && restored.settings.lastProgram.humidityHoldMinutes == 5730);
+        }
+    }
+    cycle.update(96 * 3600 * 1000, inputs);
+    assert(preparations > 2 && cycle.phase() == Phase::finished);
+}
+
+void testPrecisionHeat() {
+    HeatControl heater;
+    // In a four-second window the warmer sensor sets the on-time.
+    for (unsigned ms = 0; ms < 4000; ms += 100) {
+        assert(heater.demand(ms, 55, 53.0f, 5300, true, true));
+        assert(heater.demand(ms, 55, 54.0f, 5300, true, true) == (ms < 2000));
+        assert(heater.demand(ms, 55, 50.0f, 5450, true, true) == (ms < 1000));
+        assert(!heater.demand(ms, 55, 55.0f, 5350, true, true));
+        assert(!heater.demand(ms, 55, 50.0f, 5700, true, true));
+        assert(!heater.demand(ms, 55, 48.0f, 4900, false, true));
+        assert(!heater.demand(ms, 55, 100.0f, 4900, true, true));
+    }
 }
 
 void testFanWarmup() {
@@ -1105,6 +1160,8 @@ int main() {
     testPowerOnPrograms();
     testCustom();
     testExtendedCustomStorage();
+    testLongProgram();
+    testPrecisionHeat();
     testFanWarmup();
     testChamberCadence();
     testHeat();

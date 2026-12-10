@@ -207,6 +207,15 @@ void inhibitHeat() {
     restoreInterrupts(primask);
 }
 
+// A flash erase stalls both the foreground and STEP interrupts. Prevent SysTick
+// from restarting the stopped motor until the next foreground publish.
+void stopMotorForFlash() {
+    const auto primask = maskInterrupts();
+    requestedMotor = false;
+    hal::stepper::setRotating(false, 0);
+    restoreInterrupts(primask);
+}
+
 unsigned ventFaults() {
     return faults;
 }

@@ -25,6 +25,7 @@ bool openAirPath();
 bool heaterActive();
 unsigned ventsReached();
 void inhibitHeat();
+void stopMotorForFlash();
 unsigned ventFaults();
 void tick(std::uint32_t now);
 void emergencyOff();

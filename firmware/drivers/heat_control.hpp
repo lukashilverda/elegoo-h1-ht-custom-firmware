@@ -10,7 +10,7 @@ inline constexpr unsigned thermalSafetyCeiling = 100;
 // The regulator returns a demand. The output driver checks the interlocks separately.
 class HeatControl {
 public:
-    bool demand(std::uint32_t now, unsigned target, float thermistor, int chamberHundredths, bool permitted);
+    bool demand(std::uint32_t now, unsigned target, float thermistor, int chamberHundredths, bool permitted, bool precision = false);
 
 private:
     enum class Phase { idle, warmup, soak, heating, cooling };

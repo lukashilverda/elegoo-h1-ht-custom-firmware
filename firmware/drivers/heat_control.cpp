@@ -2,9 +2,23 @@
 
 namespace h1 {
 
-bool HeatControl::demand(std::uint32_t now, unsigned target, float thermistor, int chamberHundredths, bool permitted) {
+bool HeatControl::demand(std::uint32_t now, unsigned target, float thermistor, int chamberHundredths, bool permitted, bool precision) {
     const auto degrees = static_cast<float>(target);
     const int chamberTarget = static_cast<int>(target) * 100;
+    if (precision) {
+        // Taper heat across the last 2 °C. Both sensors can shorten the pulse;
+        // the faster heater sensor limits stored heat before it reaches the air.
+        phase_ = Phase::idle;
+        target_ = 0;
+        if (!permitted || target < 35 || target > maxDryingTemperature ||
+            !(thermistor > -15.0f && thermistor < static_cast<float>(thermalSafetyCeiling))) return false;
+        const int heaterError = static_cast<int>((degrees - thermistor) * 100.0f);
+        const int chamberError = chamberTarget - chamberHundredths;
+        const int error = heaterError < chamberError ? heaterError : chamberError;
+        if (error <= 0) return false;
+        constexpr unsigned windowMs = 4000;
+        return error >= 200 || now % windowMs < static_cast<unsigned>(error) * (windowMs / 200);
+    }
     if (target_ != target) {
         target_ = target;
         chamberHold_ = false;

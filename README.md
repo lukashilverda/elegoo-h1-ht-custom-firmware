@@ -10,12 +10,14 @@ Full replacement firmware for the **ELEGOO H1 HT filament dryer**. Run the dryer
 
 ## What you can do
 
-These controls are available in the Beta 0.19 source build. Beta 0.19 uses GPIO-driven I²C for the touchscreen and chamber sensor following a report of an unresponsive touchscreen in Beta 0.18.
+Beta 0.20 adds drying times from 30 minutes to 96 hours. Tap the duration in **Time** to choose 8, 24, 48, 72 or 96 hours, then adjust in 30-minute steps. The same picker sets the maximum run time for humidity drying. **Settings → Experimental → Precision thermostat** tapers heater output near the setpoint. It is off by default. The intended band at 55 °C is 53–57 °C after warm-up, pending measurement on the dryer.
+
+Beta 0.19 uses GPIO-driven I²C for the touchscreen and chamber sensor following a report of an unresponsive touchscreen in Beta 0.18.
 
 - **Dry by time or humidity.** In humidity mode, set a target and a maximum run time, then choose **Time near goal** in 30-minute steps. For a target of 20% RH and a hold time of two hours, drying ends early after two continuous hours at 22% RH or lower. A reading above that range, an interruption or a restart resets the humidity timer. **No early stop** runs until the maximum duration. With lid detection enabled, opening the lid pauses drying and closing it resumes the remaining time. After upgrading, existing profiles keep their humidity target and maximum duration. Set **Time near goal** to enable early stop.
 - **Save your filament settings.** **Temperature** and **Time** save changes automatically. Open **Filament → My profiles → Save current as preset** to name and keep that program. Pause a drying cycle to edit its options, including the manual fan. Changing the total time counts the time already spent drying.
 - **Start drying at power-on.** In **Settings → Start on power-on**, choose a startup preset to run from the beginning, or **Continue last program** to resume an interrupted cycle or repeat your last run. The dryer shows the program name and a ten-second countdown with a **Cancel** button. Automatic startup is off by default and waits for a closed lid and valid sensor readings. A saved cycle that was paused manually or by a fault requires a manual start.
-- **See how a cycle is going.** Track chamber temperature, heater temperature and relative humidity during the active cycle. A saved cycle can be resumed from the touchscreen after a restart.
+- **See how a cycle is going.** Track chamber temperature, heater temperature and relative humidity during the active cycle. Its graph stays available on the finish screen and Home until the next fresh start or power-off. A saved cycle can be resumed from the touchscreen after a restart.
 - **Control the dryer from the touchscreen.** Under **Options → Spool rotation**, choose **Off**, **Continuous** at 50%, 75% or 100% speed, or **Interval** with one to five one-minute runs per ten minutes. The same page has **Secure filament reminder**. Set manual fan speed under **Options** and lid detection, screen timeout and sounds under **Settings**.
 - **Temporarily unlock a higher drying temperature.** Under **Settings → Experimental → Maximum drying temperature**, unlock up to 100 °C. P02 is suppressed while unlocked, and heating switches off when either temperature sensor reaches 100 °C. Restarting restores the 85 °C limit and P02.
 - **Troubleshoot on the device.** Check live sensor readings, run component tests and review a persistent error log.
@@ -41,7 +43,7 @@ The firmware is in beta. Physical validation of heating, fault handling and reco
 
 1. First update the dryer to the official firmware **v1.2.5**. Download the [official v1.2.5 firmware ZIP](https://wiki.elegoo.com/h1-ht/h1_ht_dryer_mcu_elegoo_spa001__v1.2.5.zip), prepare a FAT32 microSD card with the files from the ZIP, then follow [ELEGOO’s firmware update guide](https://wiki.elegoo.com/en/filament-dryer/h1-ht/firmware-update-guide). Unplug the dryer before opening the bottom cover.
 2. After the official update, check **Settings → About** and confirm the firmware version is **v1.2.5** before continuing.
-3. For Beta 0.19, [build the microSD update ZIP from source](#build-from-source). The repository also contains the [Beta 0.18 update ZIP](downloads/ELEGOO_H1_HT_Beta_0.18.zip). [Beta 0.18 notes and checksum](docs/beta-0.18.md)
+3. For Beta 0.20, [build the microSD update ZIP from source](#build-from-source). The repository also contains the [Beta 0.18 update ZIP](downloads/ELEGOO_H1_HT_Beta_0.18.zip). [Beta 0.18 notes and checksum](docs/beta-0.18.md)
 4. Extract `ELEGOO_DryerBox.bin` from the custom ZIP to the root of an empty FAT32 microSD card. This is the only file needed for the custom update. Follow the same update guide to install it.
 5. After restarting, check that **Settings → About** shows the beta version you installed. To turn the spool throughout drying, select **Options → Spool rotation → Continuous** before starting. Stay with the dryer during your first test cycle.
 
@@ -77,7 +79,7 @@ make preview
 make package
 ```
 
-The update package is written to `firmware/build/ELEGOO_H1_HT_Beta_0.19.zip`. `make test` runs the cycle and journal tests and only needs the host tools. `make preview` runs the LVGL interface on the host and writes PPM screenshots to `firmware/build/`.
+The update package is written to `firmware/build/ELEGOO_H1_HT_Beta_0.20.zip`. `make test` runs the cycle and journal tests and only needs the host tools. `make preview` runs the LVGL interface on the host and writes PPM screenshots to `firmware/build/`.
 
 Set `LVGL_DIR` on the Make command line if LVGL is installed elsewhere. Use `NEWLIB_SYSROOT` if your newlib headers and libraries are installed in a separate sysroot.
 
@@ -88,9 +90,9 @@ The LCD driver reads the panel ID over the parallel bus at startup. It supports 
 With Unicorn 2.1.4 installed, run the register tests from `firmware/`.
 
 ```sh
-python3 hardware_test.py build/h1ht-beta-0.19.bin
+python3 hardware_test.py build/h1ht-beta-0.20.bin
 ```
 
 For a fixed-address build, pass its binary and the same address with `--touch-i2c-address`.
 
-The Beta 0.19 source build passed the ARM build and package checks, host cycle and journal tests, LVGL tests and Cortex-M4 register emulation. The emulator checked boot, LCD detection, both I²C buses, drying controls, fault handling and UART restart. Physical validation of this build is pending.
+Beta 0.20 passed the ARM build and package checks, host cycle and journal tests, LVGL touchscreen tests and Cortex-M4 register emulation. Tests cover a simulated 96-hour cycle with recovery checkpoints, long humidity holds, legacy records and motor stop/restart around a flash erase. Physical validation of the temperature band and long-duration operation is pending.

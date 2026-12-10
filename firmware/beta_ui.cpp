@@ -251,7 +251,9 @@ struct ScreenBuilder {
         lv_obj_set_width(filament, 117);
         lv_label_set_long_mode(filament, LV_LABEL_LONG_DOT);
         replace(filament, profileName(cycle.settings.profile, cycle.settings));
-        auto* play = button({203, 233, active ? 85 : 181, 78}, LV_SYMBOL_PLAY,
+        const bool lastGraph = !active && context.history && context.history->size();
+        if (lastGraph) button({299, 233, 85, 78}, "Graph", Action::graph);
+        auto* play = button({203, 233, active || lastGraph ? 85 : 181, 78}, LV_SYMBOL_PLAY,
                             active ? Action::resume : Action::start);
         lv_obj_set_style_radius(play, 15, 0);
         lv_obj_set_style_border_width(play, 2, 0);
@@ -424,6 +426,8 @@ struct ScreenBuilder {
         row(74, "UART messages", Action::uartMessages, LV_SYMBOL_RIGHT);
         row(148, "Maximum drying temperature", Action::temperatureLimit,
             cycle.settings.highTemperature ? "100 °C" : "85 °C");
+        toggle(222, "Precision thermostat", cycle.cycleExists() ? Action::none : Action::precisionHeat,
+               cycle.settings.precisionHeat);
     }
 
     void filament() {
@@ -523,8 +527,12 @@ struct ScreenBuilder {
         if (named) programField({0, 0, 442, fieldHeight}, "Target temperature", 0, maxTemperatureStep(),
                                 Action::setTemperature, ui.customTemperature_, ui.temperatureSlider_);
         const char* timeLabel = draft.humidity ? "Maximum duration" : (cycle.cycleExists() ? "Total drying time" : "Drying time");
-        programField({0, timeY, 442, fieldHeight}, timeLabel,
-                     1, customTimeMaxMinutes / customTimeStepMinutes, Action::setTime, ui.customTime_, ui.timeSlider_);
+        auto* timeField = panel(root, {0, timeY, 442, fieldHeight}, card, 12);
+        bind(timeField, Action::chooseDuration);
+        lv_obj_align(text(timeField, timeLabel, 0, 0), LV_ALIGN_LEFT_MID, 16, 0);
+        ui.customTime_ = text(timeField, "", 0, 0, &lv_font_montserrat_24, accent);
+        lv_obj_align(ui.customTime_, LV_ALIGN_RIGHT_MID, -48, 0);
+        lv_obj_align(text(timeField, LV_SYMBOL_RIGHT, 0, 0), LV_ALIGN_RIGHT_MID, -16, 0);
         if (draft.humidity) {
             programField({0, timeY + fieldStep, 442, fieldHeight}, "Humidity target", 1, 99,
                          Action::setHumidity, ui.customHumidity_, ui.humiditySlider_);
@@ -533,6 +541,21 @@ struct ScreenBuilder {
                          Action::setHumidityHold, ui.humidityHoldLabel_, ui.humidityHoldSlider_);
         }
         ui.updateCustom(draft, cycle.settings.fahrenheit);
+    }
+
+    void durationPicker() {
+        backPanel(context.draft && context.draft->humidity ? "Maximum duration" : "Drying time");
+        auto* field = panel(root, {14, 72, 452, 95}, card, 12);
+        button({10, 20, 98, 56}, "-30 min", Action::shorterTime, false, field);
+        button({344, 20, 98, 56}, "+30 min", Action::longerTime, false, field);
+        ui.customTime_ = text(field, "", 0, 0, &lv_font_montserrat_24, accent);
+        lv_obj_center(ui.customTime_);
+        static constexpr const char* labels[]{"8 h", "24 h", "48 h", "72 h", "96 h"};
+        static constexpr Action choices[]{Action::time8h, Action::time24h, Action::time48h,
+                                          Action::time72h, Action::time96h};
+        for (int i = 0; i < 5; ++i) button({14 + 92 * i, 186, 84, 55}, labels[i], choices[i]);
+        button({14, 259, 452, 49}, "Done", Action::back, true);
+        if (context.draft) ui.updateCustom(*context.draft, cycle.settings.fahrenheit);
     }
 
     void nameProfile() {
@@ -591,10 +614,10 @@ struct ScreenBuilder {
         if (diagnostic) {
             button({247, 160, 219, 78}, "Full self-test", Action::allTests, true);
             button({14, 248, 219, 58}, "Component tests", static_cast<Action>(static_cast<unsigned>(Action::testBase) + SelfTest::count));
-            if (cycle.cycleExists()) button({247, 248, 219, 58}, "Drying graph", Action::graph);
+            if (cycle.cycleExists() || (context.history && context.history->size())) button({247, 248, 219, 58}, "Drying graph", Action::graph);
         } else {
             ui.time_ = reading({247, 160, 219, 78}, "Time remaining");
-            if (cycle.cycleExists()) button({14, 248, 452, 46}, "Drying graph", Action::graph);
+            if (cycle.cycleExists() || (context.history && context.history->size())) button({14, 248, 452, 46}, "Drying graph", Action::graph);
             panel(root, {14, 306, 452, 7}, card, 3);
             ui.progress_ = panel(root, {14, 306, 0, 7}, accent, 3);
         }
@@ -686,7 +709,7 @@ struct ScreenBuilder {
         backPanel("About");
         panel(root, {14, 67, 452, 237}, card, 12);
         text(root, "ELEGOO H1 HT", 29, 92, &lv_font_montserrat_24);
-        text(root, "SPA001-MB V1.2  /  Beta 0.19", 30, 128, &lv_font_montserrat_14, muted);
+        text(root, "SPA001-MB V1.2  /  Beta 0.20", 30, 128, &lv_font_montserrat_14, muted);
         text(root, "Made by Lukas Hilverda", 30, 161, &lv_font_montserrat_16);
         text(root, "lukashilverda.nl", 30, 232, &lv_font_montserrat_14, muted);
         text(root, "github.com/lukashilverda/\nelegoo-h1-ht-custom-firmware", 30, 250, &lv_font_montserrat_14, muted);
@@ -835,7 +858,7 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     }
     if (destination != Action::none) selectTab(destination);
     chamber_ = humidity_ = thermistor_ = time_ = progress_ = nullptr;
-    temperatureSlider_ = timeSlider_ = fanValue_ = rotationValue_ = lid_ = manualFan_ = homeAction_ = nullptr;
+    temperatureSlider_ = fanValue_ = rotationValue_ = lid_ = manualFan_ = homeAction_ = nullptr;
     filamentReminder_ = nullptr;
     humidityHoldSlider_ = humidityHoldLabel_ = nullptr;
     customTemperature_ = customTime_ = customHumidity_ = humiditySlider_ = nameInput_ = nameSummary_ = volumeLabel_ = nullptr;
@@ -859,6 +882,7 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     case Page::start: b.startWarning(); break;
     case Page::temperature: b.quickTemperature(); break;
     case Page::custom: b.customSettings(false); break;
+    case Page::durationPicker: b.durationPicker(); break;
     case Page::profileProgram: b.customSettings(true); break;
     case Page::profileName: b.nameProfile(); break;
     case Page::deleteProfile:
@@ -890,6 +914,7 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
         char summary[144];
         lv_snprintf(summary, sizeof summary, "%s\nAt chamber temperature: %u min.", message, cycle.effectiveSeconds() / 60);
         b.modal("Cycle finished", summary, "Done");
+        if (context.history && context.history->size()) b.button({74, 209, 158, 45}, "Drying graph", Action::graph);
         break;
     }
     case Page::fault:
@@ -1011,8 +1036,7 @@ void Ui::updateCustom(const Filament& draft, bool fahrenheit) {
         targetTemperature(value, draft.temperature, fahrenheit);
         replace(customTemperature_, value);
     }
-    if (timeSlider_) {
-        lv_slider_set_value(timeSlider_, static_cast<int>(draft.minutes / customTimeStepMinutes), LV_ANIM_OFF);
+    if (customTime_) {
         duration(value, draft.minutes * 60);
         replace(customTime_, value);
     }

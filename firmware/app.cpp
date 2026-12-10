@@ -233,7 +233,8 @@ public:
             const auto target = cycle_.settings.targetCelsius();
             const auto thermistor = sensors_.thermistorTenths();
             const auto th = static_cast<float>(thermistor) / 10.0f;
-            const bool heat = heater_.demand(now, target, th, sensors_.values().chamberHundredths, heatingPermitted);
+            const bool heat = heater_.demand(now, target, th, sensors_.values().chamberHundredths,
+                                             heatingPermitted, cycle_.settings.precisionHeat);
             const auto targetTenths = static_cast<int>(target) * 10;
             const bool warmup = cycle_.phase() == Phase::drying && heatBudget > 0 &&
                                 inputs.filteredChamberTenths <= targetTenths - 50 && thermistor <= targetTenths - 60;
@@ -290,12 +291,16 @@ public:
             start(now, inputs, StartTrigger::lidClosed);
         }
         if (deferredSave_ && page_ != Page::sound && page_ != Page::display &&
-            page_ != Page::custom && page_ != Page::temperature && page_ != Page::spoolRotation) checkpoint_ = true;
+            page_ != Page::custom && page_ != Page::durationPicker && page_ != Page::temperature && page_ != Page::spoolRotation) checkpoint_ = true;
         const bool rotating = testing || cycle_.outputs(now).motor;
-        if (!rotating && journal_.needsPreparation() && now - prepareAt_ >= 5000) {
+        if (!testing && journal_.needsPreparation() && now - prepareAt_ >= 5000) {
             prepareAt_ = now;
             hardware::inhibitHeat();
-            journal_.prepareNextPage();
+            hardware::stopMotorForFlash();
+            if (!journal_.prepareNextPage() && !retrySave_) {
+                retrySave_ = true;
+                if (!faultPage(page_) && page_ != Page::lid && page_ != Page::finished) alert(Page::storageError, page_);
+            }
         }
         const bool saveDue = checkpoint_ || (deferredSave_ && now - settingsChangedAt_ >= 750) || (retrySave_ ? now - saveAt_ >= 5000 :
                               (cycle_.running() && now - saveAt_ >= 30000));
@@ -474,7 +479,9 @@ private:
             return;
         case StartResult::started: break;
         }
-        if (!save()) {
+        hardware::inhibitHeat();
+        hardware::stopMotorForFlash();
+        if (!journal_.prepareNextPage() || !save()) {
             cycle_ = previous;
             if (trigger == StartTrigger::lidClosed) cycle_.acknowledge();
             alert(Page::storageError, returnPage);
@@ -497,14 +504,12 @@ private:
     }
 
     void showFinished(std::uint32_t now) {
-        currentHistory_.clear();
         checkpoint_ = true;
         go(Page::finished);
         play(Sound::finished, now);
     }
 
     void stop(std::uint32_t now, bool chime = true) {
-        currentHistory_.clear();
         const bool active = cycle_.cycleExists();
         cycle_.stop();
         hardware::publish(cycle_.outputs(now), now);
@@ -583,6 +588,7 @@ private:
             choosingPowerOn_ = false;
             go(presetReturn_);
             break;
+        case Page::durationPicker: go(durationReturn_); break;
         case Page::temperature:
         case Page::custom: go(customReturn_); break;
         case Page::profileName: go(profileNameReturn_); break;
@@ -640,7 +646,8 @@ private:
     }
 
     void updateProgram(std::uint32_t now) {
-        if ((page_ == Page::custom || page_ == Page::temperature) && applyDraft()) deferSave(now);
+        if ((page_ == Page::custom || page_ == Page::temperature ||
+             (page_ == Page::durationPicker && durationReturn_ == Page::custom)) && applyDraft()) deferSave(now);
         ui_.updateCustom(draft_, cycle_.settings.fahrenheit);
     }
 
@@ -669,7 +676,9 @@ private:
     void storeNamed(std::uint32_t now) {
         const auto previous = cycle_;
         if (!cycle_.saveProfile(editProfile_, draft_)) return;
-        if (!save()) {
+        hardware::inhibitHeat();
+        hardware::stopMotorForFlash();
+        if (!journal_.prepareNextPage() || !save()) {
             cycle_ = previous;
             alert(Page::storageError, page_);
             return;
@@ -802,8 +811,25 @@ private:
             draft_.temperature = customTemperatureMin + ui_.sliderValue() * customTemperatureStep;
             updateProgram(now);
             break;
-        case Action::setTime:
-            draft_.minutes = ui_.sliderValue() * customTimeStepMinutes;
+        case Action::chooseDuration:
+            durationReturn_ = page_;
+            go(Page::durationPicker);
+            break;
+        case Action::shorterTime:
+        case Action::longerTime:
+        case Action::time8h:
+        case Action::time24h:
+        case Action::time48h:
+        case Action::time72h:
+        case Action::time96h:
+            if (action == Action::shorterTime) {
+                if (draft_.minutes > customTimeStepMinutes) draft_.minutes -= customTimeStepMinutes;
+            } else if (action == Action::longerTime) {
+                if (draft_.minutes < customTimeMaxMinutes) draft_.minutes += customTimeStepMinutes;
+            } else {
+                constexpr unsigned hours[]{8, 24, 48, 72, 96};
+                draft_.minutes = hours[index - static_cast<unsigned>(Action::time8h)] * 60;
+            }
             if (draft_.humidityHoldMinutes >= draft_.minutes) {
                 draft_.humidityHoldMinutes = draft_.minutes - customTimeStepMinutes;
             }
@@ -910,6 +936,12 @@ private:
             deferSave(now);
             break;
         case Action::experimental: go(Page::experimental); break;
+        case Action::precisionHeat:
+            if (cycle_.cycleExists()) break;
+            cycle_.settings.precisionHeat = !cycle_.settings.precisionHeat;
+            checkpoint_ = true;
+            go(Page::experimental);
+            break;
         case Action::temperatureLimit: go(Page::temperatureLimit); break;
         case Action::uartToggle: go(Page::uartRestart); break;
         case Action::uartMessages: go(Page::uartMessages); break;
@@ -950,7 +982,7 @@ private:
             }
             break;
         case Action::graph:
-            if (!cycle_.cycleExists()) break;
+            if (!cycle_.cycleExists() && !currentHistory_.size()) break;
             graphReturn_ = page_;
             go(Page::graph);
             break;
@@ -979,6 +1011,7 @@ private:
     Page customReturn_ = Page::home;
     Page profileNameReturn_ = Page::presets;
     Page logReturn_ = Page::settings;
+    Page durationReturn_ = Page::custom;
     Page graphReturn_ = Page::diagnostics;
     Filament draft_{};
     unsigned editProfile_ = savedProfileCount;

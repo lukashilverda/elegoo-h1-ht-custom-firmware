@@ -22,6 +22,9 @@ constexpr unsigned skipFilamentReminder = 1u << 16;
 // Zero in the spare bits preserves the settings of earlier firmware.
 constexpr unsigned rotationSpeedShift = 17;
 constexpr unsigned rotationRunsShift = 19;
+// Extra bits in the program-options word were zero in Beta 0.19.
+constexpr unsigned precisionHeatFlag = 1u << 22;
+constexpr unsigned customHoldHighBit = 1u << 23;
 constexpr unsigned checkpointWords = 4;
 constexpr unsigned fullWords = 80;
 constexpr unsigned payloadAt = 5;
@@ -73,7 +76,9 @@ Payload pack(const Settings& s, const FaultHistory& faults) {
     const auto runs = s.rotationRuns == defaultRotationRuns ? 0u : s.rotationRuns;
     data[at++] = s.powerOnProfile | (s.lastProgram.profile << 8) |
                  (s.filamentReminder ? 0u : skipFilamentReminder) |
-                 (speed << rotationSpeedShift) | (runs << rotationRunsShift);
+                 (speed << rotationSpeedShift) | (runs << rotationRunsShift) |
+                 (s.precisionHeat ? precisionHeatFlag : 0u) |
+                 (s.customHumidityHoldMinutes / customTimeStepMinutes >= 128 ? customHoldHighBit : 0u);
     data[at] = s.lastProgram.temperature | ((s.lastProgram.minutes / customTimeStepMinutes) << 8) |
                (s.lastProgram.humidity << 16) | ((s.lastProgram.humidityHoldMinutes / customTimeStepMinutes) << 24);
     return data;
@@ -113,6 +118,10 @@ Settings unpack(const Payload& data, FaultHistory& faults, bool powerOnSettings,
         const auto profiles = data[at++];
         const auto program = data[at];
         s.powerOnProfile = profiles & 0xff;
+        if (humidityHoldSettings) {
+            s.precisionHeat = (profiles & precisionHeatFlag) != 0;
+            if (profiles & customHoldHighBit) s.customHumidityHoldMinutes += 128 * customTimeStepMinutes;
+        }
         s.filamentReminder = !(profiles & skipFilamentReminder);
         s.rotationSpeed = maxRotationSpeed - ((profiles >> rotationSpeedShift) & 3u) * rotationSpeedStep;
         const auto runs = (profiles >> rotationRunsShift) & 7u;
@@ -155,10 +164,10 @@ bool readLegacy(unsigned word, std::uint32_t header, std::uint32_t sequence, Sav
     s.soundMask = payload & 0x80 ? allSounds : soundError;
     const auto custom = (payload >> 24) | (header == extendedSignature ? 0x100u : 0u);
     if (custom) {
-        constexpr unsigned timeSlots = customTimeMaxMinutes / customTimeStepMinutes;
+        constexpr unsigned legacyTimeSlots = 24; // Fixed by the original on-flash format.
         const auto index = custom - 1;
-        s.customTemperature = customTemperatureMin + (index / timeSlots) * customTemperatureStep;
-        s.customMinutes = (index % timeSlots + 1) * customTimeStepMinutes;
+        s.customTemperature = customTemperatureMin + (index / legacyTimeSlots) * customTemperatureStep;
+        s.customMinutes = (index % legacyTimeSlots + 1) * customTimeStepMinutes;
     }
     if (s.customTemperature > maxDryingTemperature) return false;
     cycle.seconds = (payload >> 8) & 0xffffu;
