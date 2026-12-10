@@ -89,6 +89,9 @@ Experimental features are not a substitute for hardware safety protections.
 
 [Browse all screenshots](docs/images/)
 
+> [!CAUTION]
+> **Experimental maximum temperature override:** Increasing the maximum drying temperature beyond the factory limit may cause overheating, permanent hardware damage or render the dryer unusable (brick it). The internal bimetal thermal protection may temporarily cut power if it trips. Do not rely on this protection to prevent damage. This feature is not fully validated; keep the factory temperature limit for normal operation.
+
 ## Installation
 
 ### Compatibility
