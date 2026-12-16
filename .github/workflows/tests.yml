@@ -2,15 +2,12 @@ name: Tests
 
 on:
   pull_request:
-    paths-ignore: &docs-only
-      - '**.md'
-      - 'docs/**'
-      - 'downloads/**'
-      - 'LICENSE'
-      - '.gitignore'
+    paths: &firmware
+      - 'firmware/**'
+      - '.github/workflows/tests.yml'
   push:
     branches: [main]
-    paths-ignore: *docs-only
+    paths: *firmware
   workflow_dispatch:
 
 permissions:
