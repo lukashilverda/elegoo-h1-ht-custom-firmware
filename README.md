@@ -76,9 +76,12 @@ The latest graph is accessible on the finish screen and under **Home → Graph**
 
 Open **Settings → Diagnostics → Component tests → Manual control**. This screen is available only when no cycle is active.
 
-- **Spool drive:** Reverse, Stop or Forward, with a speed slider from 50% to 100% (up to 200% if the experiment is on). The fan runs while the spool turns, because the spool only turns while the fan reports rotation. The spool stops if there's no fan feedback for 3 seconds, and always after 10 minutes.
-- **Vents:** Open or Close the exhaust or inlet vent. The firmware's usual position check and retries apply. Tap the same button again to retry after a failure.
-- The heater stays off. As with the component tests, lid detection is bypassed, so keep clear of the spool. Leaving the screen stops the spool and closes both vents.
+- **Fan:** On or Off. The fan stops if it reports no rotation for 3 seconds.
+- **Spool motor:** Reverse, Stop or Forward, with a speed slider from 50% to 100% (up to 200% if the experiment is on). Here the spool turns without the fan.
+- **Vents:** Open or Close the back or bottom vent. The firmware's usual position check and retries apply. Tap the same button again to retry after a failure. The back vent is assumed to be the firmware's exhaust channel and the bottom vent its inlet channel.
+- The fan and spool stop after 10 minutes. The heater stays off. As with the component tests, lid detection is bypassed, so keep clear of the spool. Leaving the screen stops the fan and spool and closes both vents.
+
+The **Heater** component test needs fan feedback and a heater at 45 °C or below. It passes on a rise of 2 °C within 45 seconds, and heating stops at 50 °C. On failure it shows the measured rise.
 
 Reverse rotation has not yet been verified on a physical dryer.
 

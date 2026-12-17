@@ -104,6 +104,9 @@ private:
     std::uint32_t since_ = 0;
     const char* detail_ = "";
     int baseline_ = 0;
+    int peak_ = 0;
+    std::uint32_t airflowAt_ = 0;
+    char message_[48]{};
     bool full_ = false;
     bool closing_ = false;
     bool baselineSet_ = false;
@@ -111,13 +114,15 @@ private:
 };
 
 enum class SpoolCommand : unsigned { stop, forward, reverse };
-enum class SpoolStatus : unsigned { stopped, starting, turning, noFan, timedOut };
+enum class SpoolStatus : unsigned { stopped, turning, timedOut };
+enum class FanStatus : unsigned { off, starting, running, noFeedback, timedOut };
 enum class VentStatus : unsigned { closed, notClosed, moving, open, failed };
 
 // Direct control of the spool drive and vents from Diagnostics while no cycle exists.
-// The spool needs fan feedback like the rotation self-test; the heater stays off.
+// The fan and spool run independently; the heater stays off.
 class ManualControl {
 public:
+    // Both the fan and the spool stop by themselves after ten minutes.
     static constexpr std::uint32_t spoolLimitMs = 10u * 60u * 1000u;
     static constexpr std::uint32_t fanTimeoutMs = 3000;
     // A new vent move cannot be reached sooner than VentDrive's 300 ms settling time.
@@ -126,6 +131,7 @@ public:
     void open() { *this = {}; active_ = true; }
     void close() { *this = {}; }
     bool active() const { return active_; }
+    void fan(bool on, std::uint32_t now);
     void spool(SpoolCommand command, std::uint32_t now);
     void setSpeed(unsigned percent, unsigned limit);
     void vent(unsigned mask, VentTarget target, std::uint32_t now);
@@ -135,6 +141,8 @@ public:
     Outputs outputs() const;
     SpoolCommand spoolCommand() const { return command_; }
     SpoolStatus spoolStatus() const { return spool_; }
+    bool fanRequested() const { return fanOn_; }
+    FanStatus fanStatus() const { return fan_; }
     unsigned speed() const { return speed_; }
     bool spoolRequested() const { return command_ != SpoolCommand::stop; }
     unsigned ventMask() const { return ventMask_; }
@@ -146,6 +154,9 @@ private:
     bool restart_ = false;
     SpoolCommand command_ = SpoolCommand::stop;
     SpoolStatus spool_ = SpoolStatus::stopped;
+    bool fanOn_ = false;
+    FanStatus fan_ = FanStatus::off;
+    std::uint32_t fanSince_ = 0;
     unsigned speed_ = maxRotationSpeed;
     std::uint32_t spoolSince_ = 0;
     std::uint32_t airflowAt_ = 0;

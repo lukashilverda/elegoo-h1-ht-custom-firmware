@@ -22,6 +22,7 @@ volatile bool lowerWhileWarming;
 volatile bool requestedMotor;
 volatile unsigned motorSpeed;
 volatile bool motorReverse;
+volatile bool motorWithoutFan;
 volatile bool detectLid;
 volatile bool diagnosticHeat;
 volatile VentTarget requestedVents;
@@ -82,7 +83,7 @@ void applyOutputs(std::uint32_t now, bool rawLidOpen) {
     fanDuty = fan ? duty : 0;
     hal::fan::setDutyPercent(fanDuty);
     hal::stepper::setReverse(motorReverse);
-    hal::stepper::setRotating(requestedMotor && airflow, motorSpeed);
+    hal::stepper::setRotating(requestedMotor && (airflow || (motorWithoutFan && allowed)), motorSpeed);
 }
 
 void tickVents(std::uint32_t now, VentTarget request) {
@@ -137,6 +138,7 @@ void publish(Outputs outputs, std::uint32_t now, bool restart, std::uint32_t hea
     requestedMotor = outputs.motor;
     motorSpeed = outputs.motorSpeed;
     motorReverse = outputs.motorReverse;
+    motorWithoutFan = outputs.motorWithoutFan;
     requestedVents = outputs.vents;
     requestedVentMask = outputs.ventMask;
     detectLid = outputs.lidDetection;

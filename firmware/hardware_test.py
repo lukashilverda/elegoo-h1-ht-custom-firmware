@@ -248,11 +248,11 @@ class Board:
         return self.call("h1::cold::hardware::" + name, *arguments)
 
     def publish(self, now, vent=0, fan=False, motor=False, lid=True, restart=False, heat=0, warmup=False, vent_mask=3,
-                diagnostic_heat=False, motor_speed=100, motor_reverse=False):
+                diagnostic_heat=False, motor_speed=100, motor_reverse=False, motor_without_fan=False):
         # AAPCS packs these output fields into three register words.
         command = vent | (fan << 8) | (motor << 16) | (lid << 24)
         self.hw("publish(h1::cold::Outputs, unsigned long, bool, unsigned long, bool)",
-                command, (vent_mask << 8) | (diagnostic_heat << 16) | (motor_speed << 24), int(motor_reverse),
+                command, (vent_mask << 8) | (diagnostic_heat << 16) | (motor_speed << 24), int(motor_reverse) | (motor_without_fan << 8),
                 now, restart, heat, warmup)
 
     def tick(self, now, fan_pulse=False):
@@ -818,6 +818,23 @@ def test_reverse_rotation(board):
     assert pins & MOTOR_DISABLED and not board.read(STEP_TIMER)
     board.publish(26)
     assert not board.tick(26) & MOTOR_DIRECTION
+
+
+def test_manual_spool_without_fan(board):
+    board.call("h1::board::initialize()")
+    board.hw("initialize()")
+    board.write(PC + 8, VENT_READY)
+    # Without the manual flag the spool waits for fan feedback.
+    board.publish(20, motor=True, lid=False)
+    assert board.tick(20) & MOTOR_DISABLED and not board.read(STEP_TIMER)
+    # Manual control turns it with the fan off, in either direction.
+    board.publish(21, motor=True, lid=False, motor_without_fan=True, motor_reverse=True)
+    pins = board.tick(21)
+    assert not pins & MOTOR_DISABLED and pins & MOTOR_DIRECTION and board.read(STEP_TIMER)
+    assert not board.read(FAN_COMPARE)
+    # The output lease still stops it when the foreground stops publishing.
+    assert not board.tick(300) & MOTOR_DISABLED
+    assert board.tick(321) & MOTOR_DISABLED and not board.read(STEP_TIMER)
 
 
 def test_fan_qualification(board):
@@ -1428,6 +1445,7 @@ def main():
     test_manual_fan(Board(args.image, args.nm))
     test_warmup_fan(Board(args.image, args.nm))
     test_reverse_rotation(Board(args.image, args.nm))
+    test_manual_spool_without_fan(Board(args.image, args.nm))
     test_buzzer(Board(args.image, args.nm))
     test_diagnostic_vent_channels(Board(args.image, args.nm))
     test_open_lid_heater_diagnostic(Board(args.image, args.nm))

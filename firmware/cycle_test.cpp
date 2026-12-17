@@ -9,6 +9,7 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 
 using namespace h1;
 using namespace h1::cold;
@@ -1196,16 +1197,14 @@ void testManualControl() {
     assert(!out.fan && !out.motor && !out.motorReverse && !out.diagnosticHeat && !out.lidDetection);
     assert(out.vents == VentTarget::hold && out.manualDuty == 0);
 
-    // Forward rotation runs the fan and waits for its feedback.
+    // The spool turns without the fan.
     manual.spool(SpoolCommand::forward, 1000);
     out = manual.outputs();
-    assert(out.fan && out.motor && !out.motorReverse && out.motorSpeed == maxRotationSpeed);
-    manual.update(1500, false, 0, 0, 3);
-    assert(manual.spoolStatus() == SpoolStatus::starting);
-    manual.update(1600, true, 0, 0, 3);
+    assert(!out.fan && out.motor && out.motorWithoutFan && !out.motorReverse && out.motorSpeed == maxRotationSpeed);
     assert(manual.spoolStatus() == SpoolStatus::turning);
+    manual.update(9000, false, 0, 0, 3);
+    assert(manual.spoolRequested() && manual.spoolStatus() == SpoolStatus::turning);
 
-    // Reverse keeps the fan running and the timer restarts.
     manual.spool(SpoolCommand::reverse, 2000);
     out = manual.outputs();
     assert(out.motor && out.motorReverse && manual.spoolStatus() == SpoolStatus::turning);
@@ -1215,24 +1214,37 @@ void testManualControl() {
     assert(manual.speed() == 100);
     manual.setSpeed(175, 200);
     assert(manual.outputs().motorSpeed == 175);
-
-    // Lost fan feedback stops the spool after the timeout.
-    manual.update(2100, true, 0, 0, 3);
-    manual.update(5000, false, 0, 0, 3);
-    assert(manual.spoolRequested());
-    manual.update(5100, false, 0, 0, 3);
-    assert(!manual.spoolRequested() && manual.spoolStatus() == SpoolStatus::noFan);
+    manual.spool(SpoolCommand::stop, 3000);
     out = manual.outputs();
-    assert(!out.fan && !out.motor && !out.motorReverse);
+    assert(!out.motor && !out.motorReverse && !out.motorWithoutFan && manual.spoolStatus() == SpoolStatus::stopped);
 
-    // A forgotten spool stops after ten minutes.
+    // The fan runs on its own and waits for its feedback.
+    manual.fan(true, 4000);
+    out = manual.outputs();
+    assert(out.fan && !out.motor && manual.fanStatus() == FanStatus::starting);
+    manual.update(4500, false, 0, 0, 3);
+    assert(manual.fanStatus() == FanStatus::starting);
+    manual.update(4600, true, 0, 0, 3);
+    assert(manual.fanStatus() == FanStatus::running);
+    // Lost fan feedback stops the fan after the timeout.
+    manual.update(7500, false, 0, 0, 3);
+    assert(manual.fanRequested());
+    manual.update(7600, false, 0, 0, 3);
+    assert(!manual.fanRequested() && manual.fanStatus() == FanStatus::noFeedback && !manual.outputs().fan);
+    manual.fan(true, 8000);
+    manual.fan(false, 8100);
+    assert(!manual.fanRequested() && manual.fanStatus() == FanStatus::off);
+
+    // A forgotten fan or spool stops after ten minutes.
+    manual.fan(true, 10000);
     manual.spool(SpoolCommand::forward, 10000);
     for (std::uint32_t now = 10000; now < 10000 + ManualControl::spoolLimitMs; now += 1000) {
         manual.update(now, true, 0, 0, 3);
-        assert(manual.spoolStatus() == SpoolStatus::turning);
+        assert(manual.spoolStatus() == SpoolStatus::turning && manual.fanStatus() == FanStatus::running);
     }
     manual.update(10000 + ManualControl::spoolLimitMs, true, 0, 0, 3);
     assert(!manual.spoolRequested() && manual.spoolStatus() == SpoolStatus::timedOut);
+    assert(!manual.fanRequested() && manual.fanStatus() == FanStatus::timedOut);
     manual.spool(SpoolCommand::forward, 700000);
     manual.spool(SpoolCommand::stop, 700001);
     assert(!manual.spoolRequested() && manual.spoolStatus() == SpoolStatus::stopped);
@@ -1350,10 +1362,45 @@ void testService() {
     test.update(5, inputs, 0, false, true);
     assert(test.hasFailure() && !test.heatRequested(inputs) && test.result(TestItem::heater) == TestResult::failed);
     inputs.thermistorValid = true;
-    inputs.thermistorTenths = 401;
+    inputs.thermistorTenths = 451;
     test.start(TestItem::heater, 0);
     test.update(5, inputs, 0, true, true);
     assert(!test.heatRequested(inputs) && test.result(TestItem::heater) == TestResult::failed);
+
+    // A slow heater gets 45 s to warm by 2 C, and a short fan dropout is tolerated.
+    inputs.thermistorTenths = 440;
+    test.start(TestItem::heater, 0);
+    test.update(100, inputs, 0, true, true);
+    assert(test.heatRequested(inputs));
+    test.update(900, inputs, 0, false, true);
+    assert(test.result(TestItem::heater) == TestResult::running);
+    inputs.thermistorTenths = 455;
+    test.update(30000, inputs, 0, true, true);
+    assert(test.result(TestItem::heater) == TestResult::running && test.heatRequested(inputs));
+    inputs.thermistorTenths = 460;
+    test.update(44000, inputs, 0, true, true);
+    assert(test.result(TestItem::heater) == TestResult::passed && !test.heatRequested(inputs));
+
+    // A heater that warms too little reports the measured rise.
+    inputs.thermistorTenths = 300;
+    test.start(TestItem::heater, 0);
+    test.update(100, inputs, 0, true, true);
+    inputs.thermistorTenths = 314;
+    test.update(20000, inputs, 0, true, true);
+    inputs.thermistorTenths = 312;
+    test.update(45099, inputs, 0, true, true);
+    assert(test.result(TestItem::heater) == TestResult::running);
+    test.update(45100, inputs, 0, true, true);
+    assert(test.result(TestItem::heater) == TestResult::failed && !test.heatRequested(inputs));
+    assert(std::strcmp(test.detail(), "Heater warmed only 1.4 C in 45 s (needs 2 C).") == 0);
+
+    // A longer fan dropout stops the test.
+    test.start(TestItem::heater, 0);
+    test.update(100, inputs, 0, true, true);
+    test.update(1099, inputs, 0, false, true);
+    assert(test.result(TestItem::heater) == TestResult::running);
+    test.update(1100, inputs, 0, false, true);
+    assert(test.result(TestItem::heater) == TestResult::failed && !test.heatRequested(inputs));
 }
 
 }

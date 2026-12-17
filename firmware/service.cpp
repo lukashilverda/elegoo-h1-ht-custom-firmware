@@ -176,22 +176,41 @@ void SelfTest::update(std::uint32_t now, const Inputs& in, unsigned reached, boo
         if (airflow) next(now, TestResult::passed, "");
         else if (elapsed >= 3000) next(now, TestResult::failed, "Fan feedback was not detected.");
         break;
-    case TestItem::heater:
+    case TestItem::heater: {
+        // Heating stops at 50 C, on any sensor or fan fault, and at the time limit.
+        constexpr int startLimitTenths = 450;
+        constexpr int requiredRiseTenths = 20;
+        constexpr std::uint32_t heatWindowMs = 45000;
+        constexpr std::uint32_t airflowGraceMs = 1000;
+        if (airflow) airflowAt_ = now;
+        if (baselineSet_ && in.thermistorTenths > peak_) peak_ = in.thermistorTenths;
         if (in.overTemperature || !in.thermistorValid || !in.chamberValid ||
-            in.thermistorTenths >= 500 || (!baselineSet_ && in.thermistorTenths > 400)) {
-            next(now, TestResult::failed, "Heater test needs valid sensors and a cool heater (40 C or below).");
-        } else if (!airflow && (baselineSet_ || elapsed >= 3000)) {
+            (!baselineSet_ && in.thermistorTenths > startLimitTenths)) {
+            next(now, TestResult::failed, "Heater test needs valid sensors and a heater at 45 C or below.");
+        } else if (baselineSet_ && in.thermistorTenths >= baseline_ + requiredRiseTenths) {
+            next(now, TestResult::passed, "");
+        } else if (in.thermistorTenths >= 500) {
+            next(now, TestResult::failed, "Heater test stopped at 50 C.");
+        } else if (!airflow && (baselineSet_ ? now - airflowAt_ >= airflowGraceMs : elapsed >= 3000)) {
             next(now, TestResult::failed, "Heater test stopped because fan feedback was missing.");
         } else if (airflow && !baselineSet_) {
-            baseline_ = in.thermistorTenths;
+            baseline_ = peak_ = in.thermistorTenths;
             baselineSet_ = true;
             since_ = now;
-        } else if (baselineSet_ && in.thermistorTenths >= baseline_ + 30) {
-            next(now, TestResult::passed, "");
-        } else if (elapsed >= 15000) {
-            next(now, TestResult::failed, "The heater did not warm by 3 C during the test.");
+        } else if (baselineSet_ && elapsed >= heatWindowMs) {
+            // Report the measured rise, e.g. "Heater warmed only 1.4 C in 45 s (needs 2 C)."
+            const auto rise = peak_ > baseline_ ? static_cast<unsigned>(peak_ - baseline_) : 0u;
+            char* out = message_;
+            for (const char* p = "Heater warmed only "; *p;) *out++ = *p++;
+            *out++ = static_cast<char>('0' + rise / 10 % 10);
+            *out++ = '.';
+            *out++ = static_cast<char>('0' + rise % 10);
+            for (const char* p = " C in 45 s (needs 2 C)."; *p;) *out++ = *p++;
+            *out = 0;
+            next(now, TestResult::failed, message_);
         }
         break;
+    }
     case TestItem::rotation:
         if (elapsed >= 3000 && !airflow) next(now, TestResult::failed, "Rotation test needs fan feedback.");
         else if (elapsed >= 2000 && airflow) results_[static_cast<unsigned>(item_)] = TestResult::manual;
@@ -229,19 +248,25 @@ bool SelfTest::takeBuzzer() {
     return play;
 }
 
-void ManualControl::spool(SpoolCommand command, std::uint32_t now) {
+void ManualControl::fan(bool on, std::uint32_t now) {
     if (!active_) return;
-    if (command == SpoolCommand::stop) {
-        command_ = command;
-        spool_ = SpoolStatus::stopped;
+    if (!on) {
+        fanOn_ = false;
+        fan_ = FanStatus::off;
         return;
     }
-    // Starting from rest waits for fan feedback; a direction change keeps the running fan.
-    if (command_ == SpoolCommand::stop) {
+    if (!fanOn_) {
         airflowAt_ = now;
-        spool_ = SpoolStatus::starting;
+        fan_ = FanStatus::starting;
     }
+    fanOn_ = true;
+    fanSince_ = now;
+}
+
+void ManualControl::spool(SpoolCommand command, std::uint32_t now) {
+    if (!active_) return;
     command_ = command;
+    spool_ = command == SpoolCommand::stop ? SpoolStatus::stopped : SpoolStatus::turning;
     spoolSince_ = now;
 }
 
@@ -270,18 +295,22 @@ void ManualControl::update(std::uint32_t now, bool airflow, unsigned reached, un
     } else {
         reached_ = faults_ = 0;
     }
-    if (command_ == SpoolCommand::stop) return;
-    if (now - spoolSince_ >= spoolLimitMs) {
+    if (command_ != SpoolCommand::stop && now - spoolSince_ >= spoolLimitMs) {
         command_ = SpoolCommand::stop;
         spool_ = SpoolStatus::timedOut;
+    }
+    if (!fanOn_) return;
+    if (now - fanSince_ >= spoolLimitMs) {
+        fanOn_ = false;
+        fan_ = FanStatus::timedOut;
     } else if (airflow) {
         airflowAt_ = now;
-        spool_ = SpoolStatus::turning;
+        fan_ = FanStatus::running;
     } else if (now - airflowAt_ >= fanTimeoutMs) {
-        command_ = SpoolCommand::stop;
-        spool_ = SpoolStatus::noFan;
+        fanOn_ = false;
+        fan_ = FanStatus::noFeedback;
     } else {
-        spool_ = SpoolStatus::starting;
+        fan_ = FanStatus::starting;
     }
 }
 
@@ -294,9 +323,10 @@ bool ManualControl::takeRestart() {
 Outputs ManualControl::outputs() const {
     const bool turn = active_ && command_ != SpoolCommand::stop;
     // Like the component tests, bypass lid detection: the user watches the spool with the lid open.
-    return {active_ ? ventTarget_ : VentTarget::hold, turn, turn, false, 0,
+    // The spool turns without the fan here; the output lease still stops it.
+    return {active_ ? ventTarget_ : VentTarget::hold, active_ && fanOn_, turn, false, 0,
             static_cast<std::uint8_t>(ventMask_ ? ventMask_ : 3u), false,
-            static_cast<std::uint8_t>(speed_), turn && command_ == SpoolCommand::reverse};
+            static_cast<std::uint8_t>(speed_), turn && command_ == SpoolCommand::reverse, turn};
 }
 
 VentStatus ManualControl::ventStatus(unsigned index) const {

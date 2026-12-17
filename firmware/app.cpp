@@ -338,7 +338,7 @@ public:
         if (page_ == Page::manualControl) ui_.updateManual(manual_);
         if (page_ == Page::graph) ui_.updateChart(currentHistory_, cycle_.settings.fahrenheit);
         const bool keepAwake = page_ == Page::boot || page_ == Page::powerOnWait || test_.active() ||
-                               manual_.spoolRequested() ||
+                               manual_.spoolRequested() || manual_.fanRequested() ||
                                cycle_.notice() != Notice::none || retrySave_ || faultPage(page_) ||
                                (page_ == Page::faultLog && faultPage(logReturn_)) ||
                                page_ == Page::lid || page_ == Page::waitForSensors || page_ == Page::testUnavailable ||
@@ -784,6 +784,8 @@ private:
     void manualCommand(Action action, std::uint32_t now) {
         if (page_ != Page::manualControl || !manual_.active()) return;
         switch (action) {
+        case Action::manualFanOn: manual_.fan(true, now); break;
+        case Action::manualFanOff: manual_.fan(false, now); break;
         case Action::spoolReverse: manual_.spool(SpoolCommand::reverse, now); break;
         case Action::spoolStop: manual_.spool(SpoolCommand::stop, now); break;
         case Action::spoolForward: manual_.spool(SpoolCommand::forward, now); break;
@@ -1032,7 +1034,9 @@ private:
         case Action::exhaustOpen:
         case Action::exhaustClose:
         case Action::inletOpen:
-        case Action::inletClose: manualCommand(action, now); break;
+        case Action::inletClose:
+        case Action::manualFanOn:
+        case Action::manualFanOff: manualCommand(action, now); break;
         case Action::testPassed:
         case Action::testFailed:
             test_.confirm(now, action == Action::testPassed);
