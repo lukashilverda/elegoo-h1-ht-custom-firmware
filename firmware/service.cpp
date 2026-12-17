@@ -154,34 +154,6 @@ void SelfTest::confirm(std::uint32_t now, bool passed) {
     }
 }
 
-namespace {
-char* append(char* out, const char* text) {
-    while (*text) *out++ = *text++;
-    *out = 0;
-    return out;
-}
-
-// Writes tenths of a degree as "-12.3"; the self-test range stays within four digits.
-char* appendTenths(char* out, int tenths) {
-    if (tenths < 0) {
-        *out++ = '-';
-        tenths = -tenths;
-    }
-    char digits[8];
-    unsigned count = 0;
-    auto whole = static_cast<unsigned>(tenths / 10);
-    do {
-        digits[count++] = static_cast<char>('0' + whole % 10);
-        whole /= 10;
-    } while (whole && count < sizeof digits);
-    while (count) *out++ = digits[--count];
-    *out++ = '.';
-    *out++ = static_cast<char>('0' + tenths % 10);
-    *out = 0;
-    return out;
-}
-}
-
 void SelfTest::update(std::uint32_t now, const Inputs& in, unsigned reached, bool airflow, bool soundDone) {
     if (!active()) return;
     const auto elapsed = now - since_;
@@ -204,45 +176,22 @@ void SelfTest::update(std::uint32_t now, const Inputs& in, unsigned reached, boo
         if (airflow) next(now, TestResult::passed, "");
         else if (elapsed >= 3000) next(now, TestResult::failed, "Fan feedback was not detected.");
         break;
-    case TestItem::heater: {
-        // Heating stops at 50 C, on any sensor or fan fault, and at the time limit.
-        constexpr int startLimitTenths = 450;
-        constexpr int requiredRiseTenths = 20;
-        constexpr std::uint32_t heatWindowMs = 20000;
-        constexpr std::uint32_t airflowGraceMs = 1000;
-        if (airflow) airflowAt_ = now;
-        if (baselineSet_ && in.thermistorTenths > peak_) peak_ = in.thermistorTenths;
-        if (in.overTemperature) {
-            next(now, TestResult::failed, "Over-temperature protection is active. Let the dryer cool.");
-        } else if (!in.thermistorValid) {
-            next(now, TestResult::failed, "No valid heater temperature reading. Check the heater sensor.");
-        } else if (!in.chamberValid) {
-            next(now, TestResult::failed, "No valid chamber sensor reading. Check the chamber sensor.");
-        } else if (!baselineSet_ && in.thermistorTenths > startLimitTenths) {
-            // e.g. "Heater is at 47.3 C. Let it cool to 45 C, then retry."
-            auto* out = append(message_, "Heater is at ");
-            out = appendTenths(out, in.thermistorTenths);
-            append(out, " C. Let it cool to 45 C, then retry.");
-            next(now, TestResult::failed, message_);
-        } else if (baselineSet_ && in.thermistorTenths >= baseline_ + requiredRiseTenths) {
-            next(now, TestResult::passed, "");
-        } else if (in.thermistorTenths >= 500) {
-            next(now, TestResult::failed, "Heater test stopped at 50 C.");
-        } else if (!airflow && (baselineSet_ ? now - airflowAt_ >= airflowGraceMs : elapsed >= 3000)) {
+    case TestItem::heater:
+        if (in.overTemperature || !in.thermistorValid || !in.chamberValid ||
+            in.thermistorTenths >= 500 || (!baselineSet_ && in.thermistorTenths > 400)) {
+            next(now, TestResult::failed, "Heater test needs valid sensors and a cool heater (40 C or below).");
+        } else if (!airflow && (baselineSet_ || elapsed >= 3000)) {
             next(now, TestResult::failed, "Heater test stopped because fan feedback was missing.");
         } else if (airflow && !baselineSet_) {
-            baseline_ = peak_ = in.thermistorTenths;
+            baseline_ = in.thermistorTenths;
             baselineSet_ = true;
             since_ = now;
-        } else if (baselineSet_ && elapsed >= heatWindowMs) {
-            // e.g. "Heater warmed only 1.4 C in 20 s (needs 2 C)."
-            auto* out = append(message_, "Heater warmed only ");
-            out = appendTenths(out, peak_ > baseline_ ? peak_ - baseline_ : 0);
-            append(out, " C in 20 s (needs 2 C).");
-            next(now, TestResult::failed, message_);
+        } else if (baselineSet_ && in.thermistorTenths >= baseline_ + 30) {
+            next(now, TestResult::passed, "");
+        } else if (elapsed >= 15000) {
+            next(now, TestResult::failed, "The heater did not warm by 3 C during the test.");
         }
         break;
-    }
     case TestItem::rotation:
         if (elapsed >= 3000 && !airflow) next(now, TestResult::failed, "Rotation test needs fan feedback.");
         else if (elapsed >= 2000 && airflow) results_[static_cast<unsigned>(item_)] = TestResult::manual;

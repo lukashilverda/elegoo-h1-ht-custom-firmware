@@ -9,7 +9,6 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
-#include <cstring>
 
 using namespace h1;
 using namespace h1::cold;
@@ -1367,62 +1366,11 @@ void testService() {
     inputs.thermistorValid = false;
     test.update(5, inputs, 0, false, true);
     assert(test.hasFailure() && !test.heatRequested(inputs) && test.result(TestItem::heater) == TestResult::failed);
-    assert(std::strcmp(test.detail(), "No valid heater temperature reading. Check the heater sensor.") == 0);
     inputs.thermistorValid = true;
-    inputs.chamberValid = false;
-    test.start(TestItem::heater, 0);
-    test.update(5, inputs, 0, true, true);
-    assert(std::strcmp(test.detail(), "No valid chamber sensor reading. Check the chamber sensor.") == 0);
-    inputs.chamberValid = true;
-    inputs.overTemperature = true;
-    test.start(TestItem::heater, 0);
-    test.update(5, inputs, 0, true, true);
-    assert(std::strcmp(test.detail(), "Over-temperature protection is active. Let the dryer cool.") == 0);
-    inputs.overTemperature = false;
-    inputs.thermistorTenths = 451;
+    inputs.thermistorTenths = 401;
     test.start(TestItem::heater, 0);
     test.update(5, inputs, 0, true, true);
     assert(!test.heatRequested(inputs) && test.result(TestItem::heater) == TestResult::failed);
-    assert(std::strcmp(test.detail(), "Heater is at 45.1 C. Let it cool to 45 C, then retry.") == 0);
-    inputs.thermistorTenths = 1234;
-    test.start(TestItem::heater, 0);
-    test.update(5, inputs, 0, true, true);
-    assert(std::strcmp(test.detail(), "Heater is at 123.4 C. Let it cool to 45 C, then retry.") == 0);
-
-    // A slow heater gets 20 s to warm by 2 C, and a short fan dropout is tolerated.
-    inputs.thermistorTenths = 440;
-    test.start(TestItem::heater, 0);
-    test.update(100, inputs, 0, true, true);
-    assert(test.heatRequested(inputs));
-    test.update(900, inputs, 0, false, true);
-    assert(test.result(TestItem::heater) == TestResult::running);
-    inputs.thermistorTenths = 455;
-    test.update(15000, inputs, 0, true, true);
-    assert(test.result(TestItem::heater) == TestResult::running && test.heatRequested(inputs));
-    inputs.thermistorTenths = 460;
-    test.update(20000, inputs, 0, true, true);
-    assert(test.result(TestItem::heater) == TestResult::passed && !test.heatRequested(inputs));
-
-    // A heater that warms too little reports the measured rise.
-    inputs.thermistorTenths = 300;
-    test.start(TestItem::heater, 0);
-    test.update(100, inputs, 0, true, true);
-    inputs.thermistorTenths = 314;
-    test.update(10000, inputs, 0, true, true);
-    inputs.thermistorTenths = 312;
-    test.update(20099, inputs, 0, true, true);
-    assert(test.result(TestItem::heater) == TestResult::running);
-    test.update(20100, inputs, 0, true, true);
-    assert(test.result(TestItem::heater) == TestResult::failed && !test.heatRequested(inputs));
-    assert(std::strcmp(test.detail(), "Heater warmed only 1.4 C in 20 s (needs 2 C).") == 0);
-
-    // A longer fan dropout stops the test.
-    test.start(TestItem::heater, 0);
-    test.update(100, inputs, 0, true, true);
-    test.update(1099, inputs, 0, false, true);
-    assert(test.result(TestItem::heater) == TestResult::running);
-    test.update(1100, inputs, 0, false, true);
-    assert(test.result(TestItem::heater) == TestResult::failed && !test.heatRequested(inputs));
 }
 
 }
