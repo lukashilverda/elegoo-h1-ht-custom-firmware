@@ -81,7 +81,7 @@ Open **Settings → Diagnostics → Manual control**, available only when no cyc
 - **Vents:** Open or Close the back or bottom vent. Each vent shows its closed-position switch and motor drive direction. The firmware's usual position check and retries apply. Tap the same button again to retry after a failure. The back vent is assumed to be the firmware's exhaust channel and the bottom vent its inlet channel.
 - The fan and spool stop after 10 minutes. The heater stays off. As with the component tests, lid detection is bypassed, so keep clear of the spool. Leaving Manual control stops the fan and spool and closes both vents.
 
-Reverse rotation has not yet been verified on a physical dryer.
+Manual control, including reverse rotation, has been checked on a physical dryer.
 
 ### Experimental features
 

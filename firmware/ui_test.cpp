@@ -1,4 +1,5 @@
 #include "ui.hpp"
+#include "version.hpp"
 
 #include <array>
 #include <cassert>
@@ -742,6 +743,11 @@ int main(int argc, char* argv[]) {
     ui.show(Page::about, cycle);
     saveFrame(output, "about");
     assert(hasLabel(lv_scr_act(), "Made by Lukas Hilverda") && hasLabel(lv_scr_act(), "lukashilverda.nl"));
+    // Version and build stay left of the QR code's quiet zone at x = 286.
+    for (const char* label : {"SPA001-MB V1.2  /  Beta " H1_VERSION, "Build " H1_BUILD}) {
+        auto* line = findLabel(lv_scr_act(), label);
+        assert(line && line->coords.x2 < 286);
+    }
 
     Cycle example;
     ui.show(Page::spoolRotation, example);
