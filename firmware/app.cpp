@@ -286,7 +286,7 @@ public:
 
         dispatch(action, now, inputs);
         // Leaving the page by any route, including an alert, ends manual control.
-        if (manual_.active() && page_ != Page::manualControl) closeManual(now);
+        if (manual_.active() && !manualPage(page_)) closeManual(now);
         if (page_ == Page::powerOnWait) {
             const auto elapsed = now - powerOnAt_;
             constexpr auto delayMs = powerOnCountdownSeconds * 1000;
@@ -335,7 +335,7 @@ public:
             if (uart::takeMessagesChanged() && page_ == Page::uartMessages) showUartMessages();
         }
         if (page_ == Page::selfTest) ui_.updateTest(test_);
-        if (page_ == Page::manualControl) ui_.updateManual(manual_);
+        if (manualPage(page_)) ui_.updateManual(manual_);
         if (page_ == Page::graph) ui_.updateChart(currentHistory_, cycle_.settings.fahrenheit);
         const bool keepAwake = page_ == Page::boot || page_ == Page::powerOnWait || test_.active() ||
                                manual_.spoolRequested() || manual_.fanRequested() ||
@@ -628,6 +628,9 @@ private:
             closeManual(now);
             go(Page::diagnostics);
             break;
+        case Page::manualFan:
+        case Page::manualSpool:
+        case Page::manualVents: go(Page::manualControl); break;
         case Page::sound:
         case Page::experimental:
         case Page::display:
@@ -781,8 +784,17 @@ private:
         hardware::publish(cycle_.outputs(now), now);
     }
 
+    static bool manualPage(Page page) {
+        return page == Page::manualControl || page == Page::manualFan || page == Page::manualSpool ||
+               page == Page::manualVents;
+    }
+
+    void openManualPage(Page page) {
+        if (page_ == Page::manualControl && manual_.active()) go(page);
+    }
+
     void manualCommand(Action action, std::uint32_t now) {
-        if (page_ != Page::manualControl || !manual_.active()) return;
+        if (!manualPage(page_) || !manual_.active()) return;
         switch (action) {
         case Action::manualFanOn: manual_.fan(true, now); break;
         case Action::manualFanOff: manual_.fan(false, now); break;
@@ -801,7 +813,7 @@ private:
         case Action::inletClose: manual_.vent(2, VentTarget::closed, now); break;
         default: return;
         }
-        go(Page::manualControl);
+        go(page_);
     }
 
     void dispatch(Action action, std::uint32_t now, const Inputs& inputs) {
@@ -1030,6 +1042,9 @@ private:
             break;
         case Action::allTests: startTest(TestItem::count, now); break;
         case Action::manualControl: openManual(now); break;
+        case Action::manualFanPage: openManualPage(Page::manualFan); break;
+        case Action::manualSpoolPage: openManualPage(Page::manualSpool); break;
+        case Action::manualVentsPage: openManualPage(Page::manualVents); break;
         case Action::spoolReverse:
         case Action::spoolStop:
         case Action::spoolForward:

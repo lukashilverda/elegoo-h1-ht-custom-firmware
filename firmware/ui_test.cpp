@@ -625,21 +625,37 @@ int main(int argc, char* argv[]) {
     manualContext.manual = &manual;
     ui.show(Page::manualControl, cycle, manualContext);
     tick(); // Lay out the new screen before the first touch.
-    assert(hasLabel(lv_scr_act(), "Stopped") && hasLabel(lv_scr_act(), "100%") && hasLabel(lv_scr_act(), "Off"));
-    assert(hasLabel(lv_scr_act(), "90%"));
-    assert(hasLabel(lv_scr_act(), "Back vent") && hasLabel(lv_scr_act(), "Bottom vent"));
-    tap(ui, 71, 113, Action::manualFanOn);
-    tap(ui, 172, 113, Action::manualFanOff);
-    tap(ui, 300, 115, Action::manualFanSpeed);
-    tap(ui, 94, 195, Action::spoolReverse);
-    tap(ui, 240, 195, Action::spoolStop);
-    tap(ui, 386, 195, Action::spoolForward);
-    tap(ui, 108, 230, Action::manualSpeed);
-    tap(ui, 318, 264, Action::exhaustOpen);
-    tap(ui, 411, 264, Action::exhaustClose);
-    tap(ui, 318, 297, Action::inletOpen);
-    tap(ui, 411, 297, Action::inletClose);
+    assert(hasLabel(lv_scr_act(), "Fan") && hasLabel(lv_scr_act(), "Spool motor") && hasLabel(lv_scr_act(), "Vents"));
+    assert(hasLabel(lv_scr_act(), "Off") && hasLabel(lv_scr_act(), "Stopped") && hasLabel(lv_scr_act(), "Both open"));
+    tap(ui, 125, 87, Action::manualFanPage);
+    tap(ui, 353, 87, Action::manualSpoolPage);
+    tap(ui, 125, 131, Action::manualVentsPage);
     tap(ui, 58, 34, Action::back);
+
+    ui.show(Page::manualFan, cycle, manualContext);
+    tick();
+    assert(hasLabel(lv_scr_act(), "Off") && hasLabel(lv_scr_act(), "90%"));
+    tap(ui, 129, 140, Action::manualFanOn);
+    tap(ui, 350, 140, Action::manualFanOff);
+    tap(ui, 100, 243, Action::manualFanSpeed);
+    tap(ui, 58, 34, Action::back);
+
+    ui.show(Page::manualSpool, cycle, manualContext);
+    tick();
+    assert(hasLabel(lv_scr_act(), "Stopped") && hasLabel(lv_scr_act(), "100%"));
+    tap(ui, 94, 140, Action::spoolReverse);
+    tap(ui, 240, 140, Action::spoolStop);
+    tap(ui, 386, 140, Action::spoolForward);
+    tap(ui, 100, 243, Action::manualSpeed);
+
+    ui.show(Page::manualVents, cycle, manualContext);
+    tick();
+    assert(hasLabel(lv_scr_act(), "Back vent") && hasLabel(lv_scr_act(), "Bottom vent"));
+    tap(ui, 129, 140, Action::exhaustOpen);
+    tap(ui, 350, 140, Action::exhaustClose);
+    tap(ui, 129, 260, Action::inletOpen);
+    tap(ui, 350, 260, Action::inletClose);
+
     manual.fan(true, 0);
     manual.setFanDuty(60);
     manual.spool(SpoolCommand::reverse, 0);
@@ -647,14 +663,23 @@ int main(int argc, char* argv[]) {
     manual.vent(1, h1::VentTarget::open, 0);
     manual.update(2000, true, 1, 0, 2);
     ui.show(Page::manualControl, cycle, manualContext);
-    assert(hasLabel(lv_scr_act(), "Turning in reverse") && hasLabel(lv_scr_act(), "75%") && hasLabel(lv_scr_act(), "Running"));
-    assert(hasLabel(lv_scr_act(), "60%"));
-    assert(hasLabel(lv_scr_act(), "Open") && hasLabel(lv_scr_act(), "Closed"));
+    assert(hasLabel(lv_scr_act(), "Running, 60%") && hasLabel(lv_scr_act(), "Reverse, 75%") &&
+           hasLabel(lv_scr_act(), "Back open"));
     saveFrame(output, "manual-control");
+    ui.show(Page::manualFan, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "Running") && hasLabel(lv_scr_act(), "60%"));
+    saveFrame(output, "manual-fan");
+    ui.show(Page::manualSpool, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "Turning in reverse") && hasLabel(lv_scr_act(), "75%"));
+    saveFrame(output, "manual-spool");
+    ui.show(Page::manualVents, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "Open") && hasLabel(lv_scr_act(), "Closed"));
+    saveFrame(output, "manual-vents");
     manual.update(9000, false, 0, 1, 2);
     ui.updateManual(manual);
-    assert(hasLabel(lv_scr_act(), "No feedback, stopped") && hasLabel(lv_scr_act(), "Failed to move"));
-    assert(hasLabel(lv_scr_act(), "Turning in reverse"));
+    assert(hasLabel(lv_scr_act(), "Failed to move"));
+    ui.show(Page::manualControl, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "No feedback") && hasLabel(lv_scr_act(), "Failed"));
 
     for (unsigned page = 0; page <= static_cast<unsigned>(Page::profileLimit); ++page) {
         ui.show(static_cast<Page>(page), cycle, context);

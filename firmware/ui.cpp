@@ -1,4 +1,5 @@
 #include "ui.hpp"
+#include "version.hpp"
 
 #include <cstring>
 
@@ -653,54 +654,94 @@ struct ScreenBuilder {
 
     void manualControl() {
         backPanel("Manual control");
+        constexpr const char* names[]{"Fan", "Spool motor", "Vents"};
+        constexpr Action pages[]{Action::manualFanPage, Action::manualSpoolPage, Action::manualVentsPage};
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto index = static_cast<int>(i);
+            auto* entry = panel(root, {14 + (index % 2) * 228, 68 + (index / 2) * 44, 222, 39}, card, 7);
+            bind(entry, pages[i]);
+            lv_obj_align(text(entry, names[i], 0, 0, &lv_font_montserrat_14), LV_ALIGN_LEFT_MID, 8, 0);
+            ui.manualRows_[i] = text(entry, "", 0, 0, &lv_font_montserrat_14, accent);
+            lv_obj_align(ui.manualRows_[i], LV_ALIGN_RIGHT_MID, -7, 0);
+        }
+        text(root, "Lid detection is bypassed, so keep clear of the spool. The fan, spool and vents keep "
+             "running between these pages. Leaving Manual control stops them and closes the vents.",
+             14, 163, &lv_font_montserrat_14, muted, 452);
+        if (context.manual) ui.updateManual(*context.manual);
+    }
+
+    // A status line with two or three large buttons, shared by the fan and spool pages.
+    lv_obj_t* manualStatusCard(const char* label) {
+        auto* field = panel(root, {14, 68, 452, 110}, card, 10);
+        text(field, label, 14, 12);
+        return field;
+    }
+
+    lv_obj_t* manualSpeedCard(Rect rect, int steps, int value, Action action) {
+        auto* field = panel(root, rect, card, 10);
+        text(field, "Speed", 14, 12);
+        slider(field, {24, 52, 404, 10}, 0, steps, value, action);
+        return field;
+    }
+
+    void manualFan() {
+        backPanel("Fan");
+        const auto* manual = context.manual;
+        auto* status = manualStatusCard("Status");
+        ui.fanStatus_ = text(status, "", 0, 0, &lv_font_montserrat_16, accent);
+        lv_obj_align(ui.fanStatus_, LV_ALIGN_TOP_RIGHT, -14, 12);
+        button({10, 44, 211, 56}, "On", Action::manualFanOn, manual && manual->fanRequested(), status);
+        button({231, 44, 211, 56}, "Off", Action::manualFanOff, false, status);
+        const auto duty = manual ? manual->fanDuty() : 90u;
+        auto* speed = manualSpeedCard({14, 186, 452, 80},
+            static_cast<int>((ManualControl::maxFanDuty - ManualControl::minFanDuty) / ManualControl::fanDutyStep),
+            static_cast<int>((duty - ManualControl::minFanDuty) / ManualControl::fanDutyStep), Action::manualFanSpeed);
+        ui.fanSpeed_ = text(speed, "", 0, 0, &lv_font_montserrat_16, accent);
+        lv_obj_align(ui.fanSpeed_, LV_ALIGN_TOP_RIGHT, -14, 12);
+        text(root, "The fan stops if it reports no rotation for 3 seconds, and after 10 minutes.",
+             14, 276, &lv_font_montserrat_14, muted, 452);
+        if (manual) ui.updateManual(*manual);
+    }
+
+    void manualSpool() {
+        backPanel("Spool motor");
         const auto* manual = context.manual;
         const auto command = manual ? manual->spoolCommand() : SpoolCommand::stop;
-        const bool fanOn = manual && manual->fanRequested();
-        auto* fan = panel(root, {14, 64, 452, 76}, card, 10);
-        text(fan, "Fan", 14, 6);
-        ui.fanStatus_ = text(fan, "", 0, 0, &lv_font_montserrat_16, accent);
-        lv_obj_align(ui.fanStatus_, LV_ALIGN_TOP_RIGHT, -14, 6);
-        button({10, 30, 95, 38}, "On", Action::manualFanOn, fanOn, fan);
-        button({111, 30, 95, 38}, "Off", Action::manualFanOff, false, fan);
-        text(fan, "Speed", 222, 41, &lv_font_montserrat_14, muted);
-        const auto duty = manual ? manual->fanDuty() : 90u;
-        slider(fan, {280, 47, 100, 8}, 0,
-               static_cast<int>((ManualControl::maxFanDuty - ManualControl::minFanDuty) / ManualControl::fanDutyStep),
-               static_cast<int>((duty - ManualControl::minFanDuty) / ManualControl::fanDutyStep), Action::manualFanSpeed);
-        ui.fanSpeed_ = text(fan, "", 0, 0, &lv_font_montserrat_14, accent);
-        lv_obj_align(ui.fanSpeed_, LV_ALIGN_TOP_RIGHT, -14, 41);
-
-        auto* spool = panel(root, {14, 146, 452, 94}, card, 10);
-        text(spool, "Spool motor", 14, 6);
-        ui.spoolStatus_ = text(spool, "", 0, 0, &lv_font_montserrat_16, accent);
-        lv_obj_align(ui.spoolStatus_, LV_ALIGN_TOP_RIGHT, -14, 6);
-        button({10, 30, 140, 38}, LV_SYMBOL_LEFT "  Reverse", Action::spoolReverse,
-               command == SpoolCommand::reverse, spool);
-        button({156, 30, 140, 38}, LV_SYMBOL_STOP "  Stop", Action::spoolStop, false, spool);
-        button({302, 30, 140, 38}, "Forward  " LV_SYMBOL_RIGHT, Action::spoolForward,
-               command == SpoolCommand::forward, spool);
-        text(spool, "Speed", 14, 74, &lv_font_montserrat_14, muted);
+        auto* status = manualStatusCard("Status");
+        ui.spoolStatus_ = text(status, "", 0, 0, &lv_font_montserrat_16, accent);
+        lv_obj_align(ui.spoolStatus_, LV_ALIGN_TOP_RIGHT, -14, 12);
+        button({10, 44, 140, 56}, LV_SYMBOL_LEFT "  Reverse", Action::spoolReverse,
+               command == SpoolCommand::reverse, status);
+        button({156, 44, 140, 56}, LV_SYMBOL_STOP "  Stop", Action::spoolStop, false, status);
+        button({302, 44, 140, 56}, "Forward  " LV_SYMBOL_RIGHT, Action::spoolForward,
+               command == SpoolCommand::forward, status);
         const auto limit = cycle.settings.rotationLimit();
-        const auto speed = manual ? manual->speed() : maxRotationSpeed;
-        slider(spool, {80, 80, 290, 8}, 0, static_cast<int>((limit - minRotationSpeed) / rotationSpeedStep),
-               static_cast<int>(((speed > limit ? limit : speed) - minRotationSpeed) / rotationSpeedStep),
-               Action::manualSpeed);
-        ui.spoolSpeed_ = text(spool, "", 0, 0, &lv_font_montserrat_14, accent);
-        lv_obj_align(ui.spoolSpeed_, LV_ALIGN_TOP_RIGHT, -14, 74);
+        const auto value = manual ? manual->speed() : maxRotationSpeed;
+        auto* speed = manualSpeedCard({14, 186, 452, 80}, static_cast<int>((limit - minRotationSpeed) / rotationSpeedStep),
+            static_cast<int>(((value > limit ? limit : value) - minRotationSpeed) / rotationSpeedStep), Action::manualSpeed);
+        ui.spoolSpeed_ = text(speed, "", 0, 0, &lv_font_montserrat_16, accent);
+        lv_obj_align(ui.spoolSpeed_, LV_ALIGN_TOP_RIGHT, -14, 12);
+        text(root, "The spool turns without the fan and stops after 10 minutes. Keep clear of the spool.",
+             14, 276, &lv_font_montserrat_14, muted, 452);
+        if (manual) ui.updateManual(*manual);
+    }
 
-        auto* vents = panel(root, {14, 246, 452, 70}, card, 10);
+    void manualVents() {
+        backPanel("Vents");
+        const auto* manual = context.manual;
         // Channel 1 (exhaust) is assumed to be the back vent and channel 2 (inlet) the bottom vent.
         constexpr const char* names[]{"Back vent", "Bottom vent"};
         constexpr Action actions[][2]{{Action::exhaustOpen, Action::exhaustClose},
                                       {Action::inletOpen, Action::inletClose}};
         for (unsigned i = 0; i < 2; ++i) {
-            const int y = 3 + static_cast<int>(i) * 33;
             const bool selected = manual && manual->ventMask() == 1u << i;
             const auto target = selected ? manual->ventTarget() : VentTarget::hold;
-            text(vents, names[i], 14, y + 7, &lv_font_montserrat_14);
-            ui.ventStatus_[i] = text(vents, "", 120, y + 7, &lv_font_montserrat_14, accent);
-            button({262, y, 85, 31}, "Open", actions[i][0], target == VentTarget::open, vents);
-            button({355, y, 85, 31}, "Close", actions[i][1], target == VentTarget::closed, vents);
+            auto* field = panel(root, {14, 68 + static_cast<int>(i) * 120, 452, 110}, card, 10);
+            text(field, names[i], 14, 12);
+            ui.ventStatus_[i] = text(field, "", 0, 0, &lv_font_montserrat_16, accent);
+            lv_obj_align(ui.ventStatus_[i], LV_ALIGN_TOP_RIGHT, -14, 12);
+            button({10, 44, 211, 56}, "Open", actions[i][0], target == VentTarget::open, field);
+            button({231, 44, 211, 56}, "Close", actions[i][1], target == VentTarget::closed, field);
         }
         if (manual) ui.updateManual(*manual);
     }
@@ -775,7 +816,7 @@ struct ScreenBuilder {
         backPanel("About");
         panel(root, {14, 67, 452, 237}, card, 12);
         text(root, "ELEGOO H1 HT", 29, 92, &lv_font_montserrat_24);
-        text(root, "SPA001-MB V1.2  /  Beta 0.21", 30, 128, &lv_font_montserrat_14, muted);
+        text(root, "SPA001-MB V1.2  /  " H1_VERSION_LABEL, 30, 128, &lv_font_montserrat_14, muted);
         text(root, "Made by Lukas Hilverda", 30, 161, &lv_font_montserrat_16);
         text(root, "lukashilverda.nl", 30, 232, &lv_font_montserrat_14, muted);
         text(root, "github.com/lukashilverda/\nelegoo-h1-ht-custom-firmware", 30, 250, &lv_font_montserrat_14, muted);
@@ -933,6 +974,7 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     customTemperature_ = customTime_ = customHumidity_ = humiditySlider_ = nameInput_ = nameSummary_ = volumeLabel_ = nullptr;
     testPrompt_ = testYes_ = testNo_ = chart_ = chartSpan_ = nullptr;
     fanStatus_ = fanSpeed_ = spoolStatus_ = spoolSpeed_ = ventStatus_[0] = ventStatus_[1] = nullptr;
+    manualRows_[0] = manualRows_[1] = manualRows_[2] = nullptr;
     uartMessages_ = nullptr;
     powerOnMessage_ = nullptr;
     chartCount_ = chartInterval_ = 0;
@@ -1027,6 +1069,9 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     case Page::chamber: b.readout(false); break;
     case Page::selfTest: b.tests(); break;
     case Page::manualControl: b.manualControl(); break;
+    case Page::manualFan: b.manualFan(); break;
+    case Page::manualSpool: b.manualSpool(); break;
+    case Page::manualVents: b.manualVents(); break;
     case Page::testUnavailable:
         b.modal("Test unavailable", "Stop the active cycle before starting a self-test.", "OK");
         break;
@@ -1168,22 +1213,50 @@ void Ui::updateTest(const SelfTest& test) {
 }
 
 void Ui::updateManual(const ManualControl& manual) {
-    if (!spoolStatus_) return;
-    char speed[8];
-    lv_snprintf(speed, sizeof speed, "%u%%", manual.speed());
-    replace(spoolSpeed_, speed);
+    char line[32];
     constexpr const char* fanNames[]{"Off", "Starting", "Running", "No feedback, stopped", "Stopped after 10 min"};
-    replace(fanStatus_, fanNames[static_cast<unsigned>(manual.fanStatus())]);
-    lv_snprintf(speed, sizeof speed, "%u%%", manual.fanDuty());
-    replace(fanSpeed_, speed);
+    const auto fan = manual.fanStatus();
+    replace(fanStatus_, fanNames[static_cast<unsigned>(fan)]);
+    lv_snprintf(line, sizeof line, "%u%%", manual.fanDuty());
+    replace(fanSpeed_, line);
+    if (fan == FanStatus::running || fan == FanStatus::starting) {
+        lv_snprintf(line, sizeof line, "%s, %u%%", fanNames[static_cast<unsigned>(fan)], manual.fanDuty());
+        replace(manualRows_[0], line);
+    } else {
+        replace(manualRows_[0], fan == FanStatus::noFeedback ? "No feedback" : fan == FanStatus::timedOut ? "Stopped" : "Off");
+    }
+
+    lv_snprintf(line, sizeof line, "%u%%", manual.speed());
+    replace(spoolSpeed_, line);
     const bool reverse = manual.spoolCommand() == SpoolCommand::reverse;
     switch (manual.spoolStatus()) {
-    case SpoolStatus::stopped: replace(spoolStatus_, "Stopped"); break;
-    case SpoolStatus::turning: replace(spoolStatus_, reverse ? "Turning in reverse" : "Turning forward"); break;
-    case SpoolStatus::timedOut: replace(spoolStatus_, "Stopped after 10 min"); break;
+    case SpoolStatus::stopped:
+        replace(spoolStatus_, "Stopped");
+        replace(manualRows_[1], "Stopped");
+        break;
+    case SpoolStatus::turning:
+        replace(spoolStatus_, reverse ? "Turning in reverse" : "Turning forward");
+        lv_snprintf(line, sizeof line, "%s, %u%%", reverse ? "Reverse" : "Forward", manual.speed());
+        replace(manualRows_[1], line);
+        break;
+    case SpoolStatus::timedOut:
+        replace(spoolStatus_, "Stopped after 10 min");
+        replace(manualRows_[1], "Stopped");
+        break;
     }
+
     constexpr const char* ventNames[]{"Closed", "Not closed", "Moving", "Open", "Failed to move"};
-    for (unsigned i = 0; i < 2; ++i) replace(ventStatus_[i], ventNames[static_cast<unsigned>(manual.ventStatus(i))]);
+    VentStatus vents[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        vents[i] = manual.ventStatus(i);
+        replace(ventStatus_[i], ventNames[static_cast<unsigned>(vents[i])]);
+    }
+    const bool backClosed = vents[0] == VentStatus::closed;
+    const bool bottomClosed = vents[1] == VentStatus::closed;
+    replace(manualRows_[2], vents[0] == VentStatus::failed || vents[1] == VentStatus::failed ? "Failed" :
+                            vents[0] == VentStatus::moving || vents[1] == VentStatus::moving ? "Moving" :
+                            backClosed && bottomClosed ? "Both closed" :
+                            bottomClosed ? "Back open" : backClosed ? "Bottom open" : "Both open");
 }
 
 void Ui::updateChart(const History& history, bool fahrenheit) {

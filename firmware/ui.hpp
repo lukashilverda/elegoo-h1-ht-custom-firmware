@@ -10,7 +10,7 @@ enum class Page {
     finished, fault, lid, diagnostics, chamber, recovery, waitForSensors, storageError, controlUnavailable, tooHot, custom, experimental,
     unlock, sound, display, faultLog, selfTest, testUnavailable, graph, profileName, profileProgram, deleteProfile, temperature, profileLimit,
     temperatureLimit, uartMessages, uartRestart, powerOnSettings, powerOnWait, spoolRotation, fanControl, durationPicker,
-    manualControl,
+    manualControl, manualFan, manualSpool, manualVents,
 };
 
 enum class Action : unsigned {
@@ -28,7 +28,8 @@ enum class Action : unsigned {
     chooseDuration, shorterTime, longerTime, time8h, time24h, time48h, time72h, time96h,
     fastRotation, nonStop,
     manualControl, spoolReverse, spoolStop, spoolForward, manualSpeed,
-    exhaustOpen, exhaustClose, inletOpen, inletClose, manualFanOn, manualFanOff, manualFanSpeed
+    exhaustOpen, exhaustClose, inletOpen, inletClose, manualFanOn, manualFanOff, manualFanSpeed,
+    manualFanPage, manualSpoolPage, manualVentsPage
 };
 
 struct Readings {
@@ -127,6 +128,7 @@ private:
     lv_obj_t* testPrompt_ = nullptr;
     lv_obj_t* testYes_ = nullptr;
     lv_obj_t* testNo_ = nullptr;
+    lv_obj_t* manualRows_[3]{};
     lv_obj_t* fanStatus_ = nullptr;
     lv_obj_t* fanSpeed_ = nullptr;
     lv_obj_t* spoolStatus_ = nullptr;

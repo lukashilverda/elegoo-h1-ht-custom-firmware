@@ -74,12 +74,12 @@ The latest graph is accessible on the finish screen and under **Home → Graph**
 
 ### Manual control
 
-Open **Settings → Diagnostics → Manual control**. This screen is available only when no cycle is active.
+Open **Settings → Diagnostics → Manual control**, available only when no cycle is active. It lists **Fan**, **Spool motor** and **Vents** with their current state; each opens its own page. The fan, spool and vents keep their state while you move between these pages.
 
 - **Fan:** On or Off, with a speed slider from 10% to 100% PWM (90%, the normal drying duty, by default). The fan stops if it reports no rotation for 3 seconds, which can happen at very low speeds.
 - **Spool motor:** Reverse, Stop or Forward, with a speed slider from 50% to 100% (up to 200% if the experiment is on). Here the spool turns without the fan.
 - **Vents:** Open or Close the back or bottom vent. The firmware's usual position check and retries apply. Tap the same button again to retry after a failure. The back vent is assumed to be the firmware's exhaust channel and the bottom vent its inlet channel.
-- The fan and spool stop after 10 minutes. The heater stays off. As with the component tests, lid detection is bypassed, so keep clear of the spool. Leaving the screen stops the fan and spool and closes both vents.
+- The fan and spool stop after 10 minutes. The heater stays off. As with the component tests, lid detection is bypassed, so keep clear of the spool. Leaving Manual control stops the fan and spool and closes both vents.
 
 Reverse rotation has not yet been verified on a physical dryer.
 
@@ -179,7 +179,7 @@ make package
 | `make preview` | Run the LVGL interface on the host and generate PPM screenshots. |
 | `make package` | Build and package the microSD firmware update. |
 
-The build produces `firmware/build/ELEGOO_H1_HT_Beta_0.21.zip`.
+The build produces `firmware/build/ELEGOO_H1_HT_Beta_<version>_build<n>.zip`, named from `firmware/version.hpp`. Settings → About shows the same version and build number.
 
 <details>
 <summary><strong>Advanced build options and hardware compatibility</strong></summary>
@@ -221,7 +221,7 @@ Automated tests cover simulated 96-hour drying, 30-second recovery checkpoints, 
 With Unicorn 2.1.4 installed, run from `firmware/`:
 
 ```sh
-python3 hardware_test.py build/h1ht-beta-0.21.bin
+python3 hardware_test.py build/h1ht-*.bin
 ```
 
 For fixed-address builds, pass the corresponding binary and the same address using `--touch-i2c-address`.

@@ -6,8 +6,10 @@ BUILD ?= build
 ifneq ($(TOUCH_I2C_ADDRESS),)
 override BUILD := $(BUILD)/touch-$(TOUCH_I2C_ADDRESS)
 endif
-TARGET := $(BUILD)/h1ht-beta-0.21
-PACKAGE ?= $(BUILD)/ELEGOO_H1_HT_Beta_0.21.zip
+VERSION := $(shell sed -n 's/.*define H1_VERSION "\(.*\)"/\1/p' version.hpp)
+BUILD_NUMBER := $(shell sed -n 's/.*define H1_BUILD "\(.*\)"/\1/p' version.hpp)
+TARGET := $(BUILD)/h1ht-beta-$(VERSION)-build$(BUILD_NUMBER)
+PACKAGE ?= $(BUILD)/ELEGOO_H1_HT_Beta_$(VERSION)_build$(BUILD_NUMBER).zip
 LVGL_DIR ?= ../lvgl
 NEWLIB_SYSROOT ?=
 REFERENCE := drivers
