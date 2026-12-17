@@ -1367,7 +1367,7 @@ void testService() {
     test.update(5, inputs, 0, true, true);
     assert(!test.heatRequested(inputs) && test.result(TestItem::heater) == TestResult::failed);
 
-    // A slow heater gets 45 s to warm by 2 C, and a short fan dropout is tolerated.
+    // A slow heater gets 20 s to warm by 2 C, and a short fan dropout is tolerated.
     inputs.thermistorTenths = 440;
     test.start(TestItem::heater, 0);
     test.update(100, inputs, 0, true, true);
@@ -1375,10 +1375,10 @@ void testService() {
     test.update(900, inputs, 0, false, true);
     assert(test.result(TestItem::heater) == TestResult::running);
     inputs.thermistorTenths = 455;
-    test.update(30000, inputs, 0, true, true);
+    test.update(15000, inputs, 0, true, true);
     assert(test.result(TestItem::heater) == TestResult::running && test.heatRequested(inputs));
     inputs.thermistorTenths = 460;
-    test.update(44000, inputs, 0, true, true);
+    test.update(20000, inputs, 0, true, true);
     assert(test.result(TestItem::heater) == TestResult::passed && !test.heatRequested(inputs));
 
     // A heater that warms too little reports the measured rise.
@@ -1386,13 +1386,13 @@ void testService() {
     test.start(TestItem::heater, 0);
     test.update(100, inputs, 0, true, true);
     inputs.thermistorTenths = 314;
-    test.update(20000, inputs, 0, true, true);
+    test.update(10000, inputs, 0, true, true);
     inputs.thermistorTenths = 312;
-    test.update(45099, inputs, 0, true, true);
+    test.update(20099, inputs, 0, true, true);
     assert(test.result(TestItem::heater) == TestResult::running);
-    test.update(45100, inputs, 0, true, true);
+    test.update(20100, inputs, 0, true, true);
     assert(test.result(TestItem::heater) == TestResult::failed && !test.heatRequested(inputs));
-    assert(std::strcmp(test.detail(), "Heater warmed only 1.4 C in 45 s (needs 2 C).") == 0);
+    assert(std::strcmp(test.detail(), "Heater warmed only 1.4 C in 20 s (needs 2 C).") == 0);
 
     // A longer fan dropout stops the test.
     test.start(TestItem::heater, 0);

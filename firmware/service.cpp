@@ -180,7 +180,7 @@ void SelfTest::update(std::uint32_t now, const Inputs& in, unsigned reached, boo
         // Heating stops at 50 C, on any sensor or fan fault, and at the time limit.
         constexpr int startLimitTenths = 450;
         constexpr int requiredRiseTenths = 20;
-        constexpr std::uint32_t heatWindowMs = 45000;
+        constexpr std::uint32_t heatWindowMs = 20000;
         constexpr std::uint32_t airflowGraceMs = 1000;
         if (airflow) airflowAt_ = now;
         if (baselineSet_ && in.thermistorTenths > peak_) peak_ = in.thermistorTenths;
@@ -198,14 +198,14 @@ void SelfTest::update(std::uint32_t now, const Inputs& in, unsigned reached, boo
             baselineSet_ = true;
             since_ = now;
         } else if (baselineSet_ && elapsed >= heatWindowMs) {
-            // Report the measured rise, e.g. "Heater warmed only 1.4 C in 45 s (needs 2 C)."
+            // Report the measured rise, e.g. "Heater warmed only 1.4 C in 20 s (needs 2 C)."
             const auto rise = peak_ > baseline_ ? static_cast<unsigned>(peak_ - baseline_) : 0u;
             char* out = message_;
             for (const char* p = "Heater warmed only "; *p;) *out++ = *p++;
             *out++ = static_cast<char>('0' + rise / 10 % 10);
             *out++ = '.';
             *out++ = static_cast<char>('0' + rise % 10);
-            for (const char* p = " C in 45 s (needs 2 C)."; *p;) *out++ = *p++;
+            for (const char* p = " C in 20 s (needs 2 C)."; *p;) *out++ = *p++;
             *out = 0;
             next(now, TestResult::failed, message_);
         }
