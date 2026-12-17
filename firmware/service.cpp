@@ -154,6 +154,34 @@ void SelfTest::confirm(std::uint32_t now, bool passed) {
     }
 }
 
+namespace {
+char* append(char* out, const char* text) {
+    while (*text) *out++ = *text++;
+    *out = 0;
+    return out;
+}
+
+// Writes tenths of a degree as "-12.3"; the self-test range stays within four digits.
+char* appendTenths(char* out, int tenths) {
+    if (tenths < 0) {
+        *out++ = '-';
+        tenths = -tenths;
+    }
+    char digits[8];
+    unsigned count = 0;
+    auto whole = static_cast<unsigned>(tenths / 10);
+    do {
+        digits[count++] = static_cast<char>('0' + whole % 10);
+        whole /= 10;
+    } while (whole && count < sizeof digits);
+    while (count) *out++ = digits[--count];
+    *out++ = '.';
+    *out++ = static_cast<char>('0' + tenths % 10);
+    *out = 0;
+    return out;
+}
+}
+
 void SelfTest::update(std::uint32_t now, const Inputs& in, unsigned reached, bool airflow, bool soundDone) {
     if (!active()) return;
     const auto elapsed = now - since_;
@@ -184,9 +212,18 @@ void SelfTest::update(std::uint32_t now, const Inputs& in, unsigned reached, boo
         constexpr std::uint32_t airflowGraceMs = 1000;
         if (airflow) airflowAt_ = now;
         if (baselineSet_ && in.thermistorTenths > peak_) peak_ = in.thermistorTenths;
-        if (in.overTemperature || !in.thermistorValid || !in.chamberValid ||
-            (!baselineSet_ && in.thermistorTenths > startLimitTenths)) {
-            next(now, TestResult::failed, "Heater test needs valid sensors and a heater at 45 C or below.");
+        if (in.overTemperature) {
+            next(now, TestResult::failed, "Over-temperature protection is active. Let the dryer cool.");
+        } else if (!in.thermistorValid) {
+            next(now, TestResult::failed, "No valid heater temperature reading. Check the heater sensor.");
+        } else if (!in.chamberValid) {
+            next(now, TestResult::failed, "No valid chamber sensor reading. Check the chamber sensor.");
+        } else if (!baselineSet_ && in.thermistorTenths > startLimitTenths) {
+            // e.g. "Heater is at 47.3 C. Let it cool to 45 C, then retry."
+            auto* out = append(message_, "Heater is at ");
+            out = appendTenths(out, in.thermistorTenths);
+            append(out, " C. Let it cool to 45 C, then retry.");
+            next(now, TestResult::failed, message_);
         } else if (baselineSet_ && in.thermistorTenths >= baseline_ + requiredRiseTenths) {
             next(now, TestResult::passed, "");
         } else if (in.thermistorTenths >= 500) {
@@ -198,15 +235,10 @@ void SelfTest::update(std::uint32_t now, const Inputs& in, unsigned reached, boo
             baselineSet_ = true;
             since_ = now;
         } else if (baselineSet_ && elapsed >= heatWindowMs) {
-            // Report the measured rise, e.g. "Heater warmed only 1.4 C in 20 s (needs 2 C)."
-            const auto rise = peak_ > baseline_ ? static_cast<unsigned>(peak_ - baseline_) : 0u;
-            char* out = message_;
-            for (const char* p = "Heater warmed only "; *p;) *out++ = *p++;
-            *out++ = static_cast<char>('0' + rise / 10 % 10);
-            *out++ = '.';
-            *out++ = static_cast<char>('0' + rise % 10);
-            for (const char* p = " C in 20 s (needs 2 C)."; *p;) *out++ = *p++;
-            *out = 0;
+            // e.g. "Heater warmed only 1.4 C in 20 s (needs 2 C)."
+            auto* out = append(message_, "Heater warmed only ");
+            out = appendTenths(out, peak_ > baseline_ ? peak_ - baseline_ : 0);
+            append(out, " C in 20 s (needs 2 C).");
             next(now, TestResult::failed, message_);
         }
         break;

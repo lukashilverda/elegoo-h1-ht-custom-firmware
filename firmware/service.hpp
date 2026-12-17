@@ -106,7 +106,7 @@ private:
     int baseline_ = 0;
     int peak_ = 0;
     std::uint32_t airflowAt_ = 0;
-    char message_[48]{};
+    char message_[64]{};
     bool full_ = false;
     bool closing_ = false;
     bool baselineSet_ = false;

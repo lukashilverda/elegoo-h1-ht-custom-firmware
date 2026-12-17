@@ -81,7 +81,7 @@ Open **Settings → Diagnostics → Manual control**. This screen is available o
 - **Vents:** Open or Close the back or bottom vent. The firmware's usual position check and retries apply. Tap the same button again to retry after a failure. The back vent is assumed to be the firmware's exhaust channel and the bottom vent its inlet channel.
 - The fan and spool stop after 10 minutes. The heater stays off. As with the component tests, lid detection is bypassed, so keep clear of the spool. Leaving the screen stops the fan and spool and closes both vents.
 
-The **Heater** component test needs fan feedback and a heater at 45 °C or below. It passes on a rise of 2 °C within 20 seconds, and heating stops at 50 °C. On failure it shows the measured rise.
+The **Heater** component test needs fan feedback and a heater at 45 °C or below. It passes on a rise of 2 °C within 20 seconds, and heating stops at 50 °C. On failure it names the cause: a heater that is still too warm (with its temperature), a missing heater or chamber sensor reading, over-temperature protection, missing fan feedback, or too small a rise (with the measured rise).
 
 Reverse rotation has not yet been verified on a physical dryer.
 

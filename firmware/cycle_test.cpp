@@ -1361,11 +1361,27 @@ void testService() {
     inputs.thermistorValid = false;
     test.update(5, inputs, 0, false, true);
     assert(test.hasFailure() && !test.heatRequested(inputs) && test.result(TestItem::heater) == TestResult::failed);
+    assert(std::strcmp(test.detail(), "No valid heater temperature reading. Check the heater sensor.") == 0);
     inputs.thermistorValid = true;
+    inputs.chamberValid = false;
+    test.start(TestItem::heater, 0);
+    test.update(5, inputs, 0, true, true);
+    assert(std::strcmp(test.detail(), "No valid chamber sensor reading. Check the chamber sensor.") == 0);
+    inputs.chamberValid = true;
+    inputs.overTemperature = true;
+    test.start(TestItem::heater, 0);
+    test.update(5, inputs, 0, true, true);
+    assert(std::strcmp(test.detail(), "Over-temperature protection is active. Let the dryer cool.") == 0);
+    inputs.overTemperature = false;
     inputs.thermistorTenths = 451;
     test.start(TestItem::heater, 0);
     test.update(5, inputs, 0, true, true);
     assert(!test.heatRequested(inputs) && test.result(TestItem::heater) == TestResult::failed);
+    assert(std::strcmp(test.detail(), "Heater is at 45.1 C. Let it cool to 45 C, then retry.") == 0);
+    inputs.thermistorTenths = 1234;
+    test.start(TestItem::heater, 0);
+    test.update(5, inputs, 0, true, true);
+    assert(std::strcmp(test.detail(), "Heater is at 123.4 C. Let it cool to 45 C, then retry.") == 0);
 
     // A slow heater gets 20 s to warm by 2 C, and a short fan dropout is tolerated.
     inputs.thermistorTenths = 440;
