@@ -634,27 +634,27 @@ int main(int argc, char* argv[]) {
 
     ui.show(Page::manualFan, cycle, manualContext);
     tick();
-    assert(hasLabel(lv_scr_act(), "Off") && hasLabel(lv_scr_act(), "90%"));
-    tap(ui, 129, 140, Action::manualFanOn);
-    tap(ui, 350, 140, Action::manualFanOff);
-    tap(ui, 100, 243, Action::manualFanSpeed);
+    assert(hasLabel(lv_scr_act(), "Off") && hasLabel(lv_scr_act(), "90%") && hasLabel(lv_scr_act(), "--"));
+    tap(ui, 129, 134, Action::manualFanOn);
+    tap(ui, 350, 134, Action::manualFanOff);
+    tap(ui, 100, 231, Action::manualFanSpeed);
     tap(ui, 58, 34, Action::back);
 
     ui.show(Page::manualSpool, cycle, manualContext);
     tick();
-    assert(hasLabel(lv_scr_act(), "Stopped") && hasLabel(lv_scr_act(), "100%"));
-    tap(ui, 94, 140, Action::spoolReverse);
-    tap(ui, 240, 140, Action::spoolStop);
-    tap(ui, 386, 140, Action::spoolForward);
-    tap(ui, 100, 243, Action::manualSpeed);
+    assert(hasLabel(lv_scr_act(), "Stopped") && hasLabel(lv_scr_act(), "100%") && hasLabel(lv_scr_act(), "Closed"));
+    tap(ui, 94, 134, Action::spoolReverse);
+    tap(ui, 240, 134, Action::spoolStop);
+    tap(ui, 386, 134, Action::spoolForward);
+    tap(ui, 100, 231, Action::manualSpeed);
 
     ui.show(Page::manualVents, cycle, manualContext);
     tick();
     assert(hasLabel(lv_scr_act(), "Back vent") && hasLabel(lv_scr_act(), "Bottom vent"));
-    tap(ui, 129, 140, Action::exhaustOpen);
-    tap(ui, 350, 140, Action::exhaustClose);
-    tap(ui, 129, 260, Action::inletOpen);
-    tap(ui, 350, 260, Action::inletClose);
+    tap(ui, 129, 150, Action::exhaustOpen);
+    tap(ui, 350, 150, Action::exhaustClose);
+    tap(ui, 129, 274, Action::inletOpen);
+    tap(ui, 350, 274, Action::inletClose);
 
     manual.fan(true, 0);
     manual.setFanDuty(60);
@@ -662,18 +662,26 @@ int main(int argc, char* argv[]) {
     manual.setSpeed(75, cycle.settings.rotationLimit());
     manual.vent(1, h1::VentTarget::open, 0);
     manual.update(2000, true, 1, 0, 2);
+    ManualReadings readings;
+    readings.fanRpm = 1850;
+    readings.lidOpen = true;
+    readings.ventClosed[1] = true;
+    readings.ventDrive[0] = h1::VentTarget::open;
+    manual.report(readings);
     ui.show(Page::manualControl, cycle, manualContext);
     assert(hasLabel(lv_scr_act(), "Running, 60%") && hasLabel(lv_scr_act(), "Reverse, 75%") &&
            hasLabel(lv_scr_act(), "Back open"));
     saveFrame(output, "manual-control");
     ui.show(Page::manualFan, cycle, manualContext);
-    assert(hasLabel(lv_scr_act(), "Running") && hasLabel(lv_scr_act(), "60%"));
+    assert(hasLabel(lv_scr_act(), "Running") && hasLabel(lv_scr_act(), "60%") && hasLabel(lv_scr_act(), "1850 RPM"));
     saveFrame(output, "manual-fan");
     ui.show(Page::manualSpool, cycle, manualContext);
-    assert(hasLabel(lv_scr_act(), "Turning in reverse") && hasLabel(lv_scr_act(), "75%"));
+    assert(hasLabel(lv_scr_act(), "Turning in reverse") && hasLabel(lv_scr_act(), "75%") && hasLabel(lv_scr_act(), "Open"));
     saveFrame(output, "manual-spool");
     ui.show(Page::manualVents, cycle, manualContext);
     assert(hasLabel(lv_scr_act(), "Open") && hasLabel(lv_scr_act(), "Closed"));
+    assert(hasLabel(lv_scr_act(), "Switch: not closed    Motor: opening") &&
+           hasLabel(lv_scr_act(), "Switch: closed    Motor: off"));
     saveFrame(output, "manual-vents");
     manual.update(9000, false, 0, 1, 2);
     ui.updateManual(manual);

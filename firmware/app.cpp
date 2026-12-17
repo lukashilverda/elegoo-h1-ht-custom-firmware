@@ -223,9 +223,11 @@ public:
         const auto heatBudget = sensors_.heatBudget(now, testing);
         cycle_.update(now, inputs);
         if (manual) {
-            const auto report = hardware::telemetry().vents;
+            const auto telemetry = hardware::telemetry();
+            const auto& report = telemetry.vents;
             manual_.update(now, hardware::airflowReady(), hardware::ventsReached(), hardware::ventFaults(),
                            (report.exhaustClosed ? 1u : 0u) | (report.inletClosed ? 2u : 0u));
+            reportManual(now, inputs, telemetry);
             // Manual control never heats.
             hardware::publish(manual_.outputs(), now, manual_.takeRestart());
         } else if (testing) {
@@ -772,6 +774,7 @@ private:
         cancelTest(now);
         cycle_.setManualFan(0, false);
         manual_.open();
+        rpmWindowAt_ = 0;
         hardware::publish(manual_.outputs(), now, true);
         go(Page::manualControl);
     }
@@ -782,6 +785,29 @@ private:
         // Return the vents to the idle position, as after a component test.
         cycle_.stop();
         hardware::publish(cycle_.outputs(now), now);
+    }
+
+    // The fan tachometer gives two pulses per revolution; measure over half a second.
+    void reportManual(std::uint32_t now, const Inputs& inputs, const hardware::Telemetry& telemetry) {
+        constexpr std::uint32_t windowMs = 500;
+        constexpr unsigned pulsesPerRevolution = 2;
+        auto readings = manual_.readings();
+        if (!rpmWindowAt_) {
+            rpmWindowAt_ = now;
+            rpmCaptures_ = telemetry.fanCaptures;
+        } else if (now - rpmWindowAt_ >= windowMs) {
+            const auto interval = now - rpmWindowAt_;
+            const auto pulses = telemetry.fanCaptures - rpmCaptures_;
+            readings.fanRpm = static_cast<int>((pulses * (60000u / pulsesPerRevolution) + interval / 2) / interval);
+            rpmWindowAt_ = now;
+            rpmCaptures_ = telemetry.fanCaptures;
+        }
+        readings.lidOpen = inputs.lidOpen;
+        readings.ventClosed[0] = telemetry.vents.exhaustClosed;
+        readings.ventClosed[1] = telemetry.vents.inletClosed;
+        readings.ventDrive[0] = telemetry.exhaustDrive;
+        readings.ventDrive[1] = telemetry.inletDrive;
+        manual_.report(readings);
     }
 
     static bool manualPage(Page page) {
@@ -1105,6 +1131,8 @@ private:
     HeatMonitor heatMonitor_;
     SelfTest test_;
     ManualControl manual_;
+    std::uint32_t rpmWindowAt_ = 0;
+    std::uint32_t rpmCaptures_ = 0;
     History currentHistory_;
     HeatControl heater_;
     Ui ui_;

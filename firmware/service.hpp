@@ -115,6 +115,14 @@ enum class SpoolStatus : unsigned { stopped, turning, timedOut };
 enum class FanStatus : unsigned { off, starting, running, noFeedback, timedOut };
 enum class VentStatus : unsigned { closed, notClosed, moving, open, failed };
 
+// Live sensor data shown on the manual control pages.
+struct ManualReadings {
+    int fanRpm = -1; // Negative until the first measurement window completes.
+    bool lidOpen = false;
+    bool ventClosed[2]{};
+    VentTarget ventDrive[2]{VentTarget::hold, VentTarget::hold};
+};
+
 // Direct control of the spool drive and vents from Diagnostics while no cycle exists.
 // The fan and spool run independently; the heater stays off.
 class ManualControl {
@@ -150,6 +158,8 @@ public:
     unsigned ventMask() const { return ventMask_; }
     VentTarget ventTarget() const { return ventTarget_; }
     VentStatus ventStatus(unsigned index) const;
+    void report(const ManualReadings& readings) { readings_ = readings; }
+    const ManualReadings& readings() const { return readings_; }
 
 private:
     bool active_ = false;
@@ -171,6 +181,7 @@ private:
     unsigned reached_ = 0;
     unsigned faults_ = 0;
     unsigned closed_ = 0;
+    ManualReadings readings_{};
 };
 
 }  // namespace h1::cold

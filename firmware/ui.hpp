@@ -130,6 +130,9 @@ private:
     lv_obj_t* testNo_ = nullptr;
     lv_obj_t* manualRows_[3]{};
     lv_obj_t* fanStatus_ = nullptr;
+    lv_obj_t* fanRpm_ = nullptr;
+    lv_obj_t* lidState_ = nullptr;
+    lv_obj_t* ventDetail_[2]{};
     lv_obj_t* fanSpeed_ = nullptr;
     lv_obj_t* spoolStatus_ = nullptr;
     lv_obj_t* spoolSpeed_ = nullptr;
