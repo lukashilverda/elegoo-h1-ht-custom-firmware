@@ -626,7 +626,7 @@ private:
             break;
         case Page::manualControl:
             closeManual(now);
-            go(Page::selfTest);
+            go(Page::diagnostics);
             break;
         case Page::sound:
         case Page::experimental:
@@ -761,7 +761,7 @@ private:
     }
 
     void openManual(std::uint32_t now) {
-        if (page_ != Page::selfTest) return;
+        if (page_ != Page::diagnostics) return;
         if (cycle_.cycleExists()) {
             alert(Page::testUnavailable, page_);
             return;

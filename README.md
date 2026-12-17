@@ -74,7 +74,7 @@ The latest graph is accessible on the finish screen and under **Home → Graph**
 
 ### Manual control
 
-Open **Settings → Diagnostics → Component tests → Manual control**. This screen is available only when no cycle is active.
+Open **Settings → Diagnostics → Manual control**. This screen is available only when no cycle is active.
 
 - **Fan:** On or Off. The fan stops if it reports no rotation for 3 seconds.
 - **Spool motor:** Reverse, Stop or Forward, with a speed slider from 50% to 100% (up to 200% if the experiment is on). Here the spool turns without the fan.

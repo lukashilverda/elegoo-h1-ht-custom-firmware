@@ -587,8 +587,9 @@ int main(int argc, char* argv[]) {
     ui.show(Page::diagnostics, cycle);
     ui.update(cycle, changed);
     saveFrame(output, "diagnostics");
-    assert(!hasLabel(lv_scr_act(), "Drying graph"));
+    assert(!hasLabel(lv_scr_act(), "Drying graph") && hasLabel(lv_scr_act(), "Manual control"));
     tap(ui, 355, 190, Action::allTests);
+    tap(ui, 356, 277, Action::manualControl);
     tap(ui, 102, 270, static_cast<Action>(static_cast<unsigned>(Action::testBase) + SelfTest::count));
 
     Cycle recovery({{11, false, Rotation::interval, true, true}, 245});
@@ -616,7 +617,7 @@ int main(int argc, char* argv[]) {
     saveFrame(output, "self-test");
     assert(hasLabel(lv_scr_act(), "Did you hear three rising tones?"));
     tap(ui, 295, 291, Action::testPassed);
-    tap(ui, 352, 219, Action::manualControl);
+    assert(!hasLabel(lv_scr_act(), "Manual control"));
 
     ManualControl manual;
     manual.open();

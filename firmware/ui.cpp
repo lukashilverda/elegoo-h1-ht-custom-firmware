@@ -624,7 +624,8 @@ struct ScreenBuilder {
         if (diagnostic) {
             button({247, 160, 219, 78}, "Full self-test", Action::allTests, true);
             button({14, 248, 219, 58}, "Component tests", static_cast<Action>(static_cast<unsigned>(Action::testBase) + SelfTest::count));
-            if (cycle.cycleExists() || (context.history && context.history->size())) button({247, 248, 219, 58}, "Drying graph", Action::graph);
+            // The drying graph stays available from Home and the Chamber screen.
+            button({247, 248, 219, 58}, "Manual control", Action::manualControl);
         } else {
             ui.time_ = reading({247, 160, 219, 78}, cycle.nonStop() ? "Non-stop elapsed" : "Time remaining");
             if (cycle.cycleExists() || (context.history && context.history->size())) button({14, 248, 452, 46}, "Drying graph", Action::graph);
@@ -644,11 +645,6 @@ struct ScreenBuilder {
             ui.testRows_[i] = text(entry, "", 0, 0, &lv_font_montserrat_14, accent);
             lv_obj_align(ui.testRows_[i], LV_ALIGN_RIGHT_MID, -7, 0);
         }
-        // The seven tests leave the last grid slot free.
-        auto* manual = panel(root, {242, 200, 222, 39}, card, 7);
-        bind(manual, Action::manualControl);
-        lv_obj_align(text(manual, "Manual control", 0, 0, &lv_font_montserrat_14), LV_ALIGN_LEFT_MID, 8, 0);
-        lv_obj_align(text(manual, LV_SYMBOL_RIGHT, 0, 0, &lv_font_montserrat_14, accent), LV_ALIGN_RIGHT_MID, -7, 0);
         ui.testPrompt_ = text(root, "Select a component to test.", 14, 247, &lv_font_montserrat_14, muted, 452);
         ui.testYes_ = button({242, 275, 109, 39}, "Yes", Action::testPassed, true);
         ui.testNo_ = button({357, 275, 109, 39}, "No", Action::testFailed);
