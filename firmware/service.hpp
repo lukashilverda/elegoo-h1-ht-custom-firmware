@@ -125,6 +125,9 @@ public:
     // Both the fan and the spool stop by themselves after ten minutes.
     static constexpr std::uint32_t spoolLimitMs = 10u * 60u * 1000u;
     static constexpr std::uint32_t fanTimeoutMs = 3000;
+    static constexpr unsigned minFanDuty = 10;
+    static constexpr unsigned maxFanDuty = 100;
+    static constexpr unsigned fanDutyStep = 10;
     // A new vent move cannot be reached sooner than VentDrive's 300 ms settling time.
     static constexpr std::uint32_t ventReportDelayMs = 50;
 
@@ -132,6 +135,7 @@ public:
     void close() { *this = {}; }
     bool active() const { return active_; }
     void fan(bool on, std::uint32_t now);
+    void setFanDuty(unsigned percent);
     void spool(SpoolCommand command, std::uint32_t now);
     void setSpeed(unsigned percent, unsigned limit);
     void vent(unsigned mask, VentTarget target, std::uint32_t now);
@@ -143,6 +147,7 @@ public:
     SpoolStatus spoolStatus() const { return spool_; }
     bool fanRequested() const { return fanOn_; }
     FanStatus fanStatus() const { return fan_; }
+    unsigned fanDuty() const { return fanDuty_; }
     unsigned speed() const { return speed_; }
     bool spoolRequested() const { return command_ != SpoolCommand::stop; }
     unsigned ventMask() const { return ventMask_; }
@@ -156,6 +161,8 @@ private:
     SpoolStatus spool_ = SpoolStatus::stopped;
     bool fanOn_ = false;
     FanStatus fan_ = FanStatus::off;
+    // Matches the fan's normal drying duty.
+    unsigned fanDuty_ = 90;
     std::uint32_t fanSince_ = 0;
     unsigned speed_ = maxRotationSpeed;
     std::uint32_t spoolSince_ = 0;

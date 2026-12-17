@@ -1221,7 +1221,13 @@ void testManualControl() {
     // The fan runs on its own and waits for its feedback.
     manual.fan(true, 4000);
     out = manual.outputs();
-    assert(out.fan && !out.motor && manual.fanStatus() == FanStatus::starting);
+    assert(out.fan && !out.motor && manual.fanStatus() == FanStatus::starting && out.manualDuty == 90);
+    manual.setFanDuty(5);
+    assert(manual.fanDuty() == ManualControl::minFanDuty && manual.outputs().manualDuty == 10);
+    manual.setFanDuty(150);
+    assert(manual.outputs().manualDuty == 100);
+    manual.setFanDuty(40);
+    assert(manual.outputs().manualDuty == 40);
     manual.update(4500, false, 0, 0, 3);
     assert(manual.fanStatus() == FanStatus::starting);
     manual.update(4600, true, 0, 0, 3);
@@ -1233,7 +1239,7 @@ void testManualControl() {
     assert(!manual.fanRequested() && manual.fanStatus() == FanStatus::noFeedback && !manual.outputs().fan);
     manual.fan(true, 8000);
     manual.fan(false, 8100);
-    assert(!manual.fanRequested() && manual.fanStatus() == FanStatus::off);
+    assert(!manual.fanRequested() && manual.fanStatus() == FanStatus::off && manual.outputs().manualDuty == 0);
 
     // A forgotten fan or spool stops after ten minutes.
     manual.fan(true, 10000);

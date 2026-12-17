@@ -295,6 +295,12 @@ void ManualControl::fan(bool on, std::uint32_t now) {
     fanSince_ = now;
 }
 
+void ManualControl::setFanDuty(unsigned percent) {
+    if (percent < minFanDuty) percent = minFanDuty;
+    if (percent > maxFanDuty) percent = maxFanDuty;
+    fanDuty_ = percent;
+}
+
 void ManualControl::spool(SpoolCommand command, std::uint32_t now) {
     if (!active_) return;
     command_ = command;
@@ -356,7 +362,9 @@ Outputs ManualControl::outputs() const {
     const bool turn = active_ && command_ != SpoolCommand::stop;
     // Like the component tests, bypass lid detection: the user watches the spool with the lid open.
     // The spool turns without the fan here; the output lease still stops it.
-    return {active_ ? ventTarget_ : VentTarget::hold, active_ && fanOn_, turn, false, 0,
+    const bool fan = active_ && fanOn_;
+    return {active_ ? ventTarget_ : VentTarget::hold, fan, turn, false,
+            static_cast<std::uint8_t>(fan ? fanDuty_ : 0u),
             static_cast<std::uint8_t>(ventMask_ ? ventMask_ : 3u), false,
             static_cast<std::uint8_t>(speed_), turn && command_ == SpoolCommand::reverse, turn};
 }

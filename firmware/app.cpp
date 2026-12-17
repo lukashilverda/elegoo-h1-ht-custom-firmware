@@ -786,6 +786,9 @@ private:
         switch (action) {
         case Action::manualFanOn: manual_.fan(true, now); break;
         case Action::manualFanOff: manual_.fan(false, now); break;
+        case Action::manualFanSpeed:
+            manual_.setFanDuty(ManualControl::minFanDuty + ui_.sliderValue() * ManualControl::fanDutyStep);
+            return;
         case Action::spoolReverse: manual_.spool(SpoolCommand::reverse, now); break;
         case Action::spoolStop: manual_.spool(SpoolCommand::stop, now); break;
         case Action::spoolForward: manual_.spool(SpoolCommand::forward, now); break;
@@ -1036,7 +1039,8 @@ private:
         case Action::inletOpen:
         case Action::inletClose:
         case Action::manualFanOn:
-        case Action::manualFanOff: manualCommand(action, now); break;
+        case Action::manualFanOff:
+        case Action::manualFanSpeed: manualCommand(action, now); break;
         case Action::testPassed:
         case Action::testFailed:
             test_.confirm(now, action == Action::testPassed);

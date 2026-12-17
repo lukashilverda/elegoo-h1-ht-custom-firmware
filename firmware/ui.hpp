@@ -28,7 +28,7 @@ enum class Action : unsigned {
     chooseDuration, shorterTime, longerTime, time8h, time24h, time48h, time72h, time96h,
     fastRotation, nonStop,
     manualControl, spoolReverse, spoolStop, spoolForward, manualSpeed,
-    exhaustOpen, exhaustClose, inletOpen, inletClose, manualFanOn, manualFanOff
+    exhaustOpen, exhaustClose, inletOpen, inletClose, manualFanOn, manualFanOff, manualFanSpeed
 };
 
 struct Readings {
@@ -128,6 +128,7 @@ private:
     lv_obj_t* testYes_ = nullptr;
     lv_obj_t* testNo_ = nullptr;
     lv_obj_t* fanStatus_ = nullptr;
+    lv_obj_t* fanSpeed_ = nullptr;
     lv_obj_t* spoolStatus_ = nullptr;
     lv_obj_t* spoolSpeed_ = nullptr;
     lv_obj_t* ventStatus_[2]{};
