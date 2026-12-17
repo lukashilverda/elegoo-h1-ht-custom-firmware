@@ -616,6 +616,36 @@ int main(int argc, char* argv[]) {
     saveFrame(output, "self-test");
     assert(hasLabel(lv_scr_act(), "Did you hear three rising tones?"));
     tap(ui, 295, 291, Action::testPassed);
+    tap(ui, 352, 219, Action::manualControl);
+
+    ManualControl manual;
+    manual.open();
+    UiContext manualContext{};
+    manualContext.manual = &manual;
+    ui.show(Page::manualControl, cycle, manualContext);
+    tick(); // Lay out the new screen before the first touch.
+    assert(hasLabel(lv_scr_act(), "Stopped") && hasLabel(lv_scr_act(), "100%"));
+    tap(ui, 80, 126, Action::spoolReverse);
+    tap(ui, 240, 126, Action::spoolStop);
+    tap(ui, 386, 126, Action::spoolForward);
+    tap(ui, 94, 172, Action::manualSpeed);
+    tap(ui, 318, 232, Action::exhaustOpen);
+    tap(ui, 411, 232, Action::exhaustClose);
+    tap(ui, 318, 284, Action::inletOpen);
+    tap(ui, 411, 284, Action::inletClose);
+    tap(ui, 58, 34, Action::back);
+    manual.spool(SpoolCommand::reverse, 0);
+    manual.setSpeed(75, cycle.settings.rotationLimit());
+    manual.vent(1, h1::VentTarget::open, 0);
+    manual.update(2000, true, 1, 0, 2);
+    ui.show(Page::manualControl, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "Turning in reverse") && hasLabel(lv_scr_act(), "75%"));
+    assert(hasLabel(lv_scr_act(), "Open") && hasLabel(lv_scr_act(), "Closed"));
+    saveFrame(output, "manual-control");
+    manual.update(9000, false, 0, 1, 2);
+    ui.updateManual(manual);
+    assert(hasLabel(lv_scr_act(), "No fan feedback") && hasLabel(lv_scr_act(), "Failed to move"));
+
     for (unsigned page = 0; page <= static_cast<unsigned>(Page::profileLimit); ++page) {
         ui.show(static_cast<Page>(page), cycle, context);
         ui.update(cycle, sample);

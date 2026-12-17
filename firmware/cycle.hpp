@@ -154,6 +154,7 @@ struct Outputs {
     std::uint8_t ventMask = 3;
     bool diagnosticHeat = false;
     std::uint8_t motorSpeed = maxRotationSpeed;
+    bool motorReverse = false;
 };
 
 class Cycle {

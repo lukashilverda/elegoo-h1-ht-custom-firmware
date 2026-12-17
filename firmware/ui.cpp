@@ -644,10 +644,53 @@ struct ScreenBuilder {
             ui.testRows_[i] = text(entry, "", 0, 0, &lv_font_montserrat_14, accent);
             lv_obj_align(ui.testRows_[i], LV_ALIGN_RIGHT_MID, -7, 0);
         }
+        // The seven tests leave the last grid slot free.
+        auto* manual = panel(root, {242, 200, 222, 39}, card, 7);
+        bind(manual, Action::manualControl);
+        lv_obj_align(text(manual, "Manual control", 0, 0, &lv_font_montserrat_14), LV_ALIGN_LEFT_MID, 8, 0);
+        lv_obj_align(text(manual, LV_SYMBOL_RIGHT, 0, 0, &lv_font_montserrat_14, accent), LV_ALIGN_RIGHT_MID, -7, 0);
         ui.testPrompt_ = text(root, "Select a component to test.", 14, 247, &lv_font_montserrat_14, muted, 452);
         ui.testYes_ = button({242, 275, 109, 39}, "Yes", Action::testPassed, true);
         ui.testNo_ = button({357, 275, 109, 39}, "No", Action::testFailed);
         if (context.test) ui.updateTest(*context.test);
+    }
+
+    void manualControl() {
+        backPanel("Manual control");
+        const auto* manual = context.manual;
+        const auto command = manual ? manual->spoolCommand() : SpoolCommand::stop;
+        auto* spool = panel(root, {14, 66, 452, 128}, card, 10);
+        text(spool, "Spool drive", 14, 10);
+        ui.spoolStatus_ = text(spool, "", 0, 0, &lv_font_montserrat_16, accent);
+        lv_obj_align(ui.spoolStatus_, LV_ALIGN_TOP_RIGHT, -14, 10);
+        button({10, 38, 140, 44}, LV_SYMBOL_LEFT "  Reverse", Action::spoolReverse,
+               command == SpoolCommand::reverse, spool);
+        button({156, 38, 140, 44}, LV_SYMBOL_STOP "  Stop", Action::spoolStop, false, spool);
+        button({302, 38, 140, 44}, "Forward  " LV_SYMBOL_RIGHT, Action::spoolForward,
+               command == SpoolCommand::forward, spool);
+        text(spool, "Speed", 14, 96, &lv_font_montserrat_14, muted);
+        const auto limit = cycle.settings.rotationLimit();
+        const auto speed = manual ? manual->speed() : maxRotationSpeed;
+        slider(spool, {80, 102, 290, 8}, 0, static_cast<int>((limit - minRotationSpeed) / rotationSpeedStep),
+               static_cast<int>(((speed > limit ? limit : speed) - minRotationSpeed) / rotationSpeedStep),
+               Action::manualSpeed);
+        ui.spoolSpeed_ = text(spool, "", 0, 0, &lv_font_montserrat_14, accent);
+        lv_obj_align(ui.spoolSpeed_, LV_ALIGN_TOP_RIGHT, -14, 96);
+
+        auto* vents = panel(root, {14, 202, 452, 112}, card, 10);
+        constexpr const char* names[]{"Exhaust vent", "Inlet vent"};
+        constexpr Action actions[][2]{{Action::exhaustOpen, Action::exhaustClose},
+                                      {Action::inletOpen, Action::inletClose}};
+        for (unsigned i = 0; i < 2; ++i) {
+            const int y = 8 + static_cast<int>(i) * 52;
+            const bool selected = manual && manual->ventMask() == 1u << i;
+            const auto target = selected ? manual->ventTarget() : VentTarget::hold;
+            text(vents, names[i], 14, y + 2);
+            ui.ventStatus_[i] = text(vents, "", 14, y + 24, &lv_font_montserrat_14, accent);
+            button({262, y, 85, 44}, "Open", actions[i][0], target == VentTarget::open, vents);
+            button({355, y, 85, 44}, "Close", actions[i][1], target == VentTarget::closed, vents);
+        }
+        if (manual) ui.updateManual(*manual);
     }
 
     void graph() {
@@ -877,6 +920,7 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     humidityHoldSlider_ = humidityHoldLabel_ = nullptr;
     customTemperature_ = customTime_ = customHumidity_ = humiditySlider_ = nameInput_ = nameSummary_ = volumeLabel_ = nullptr;
     testPrompt_ = testYes_ = testNo_ = chart_ = chartSpan_ = nullptr;
+    spoolStatus_ = spoolSpeed_ = ventStatus_[0] = ventStatus_[1] = nullptr;
     uartMessages_ = nullptr;
     powerOnMessage_ = nullptr;
     chartCount_ = chartInterval_ = 0;
@@ -970,6 +1014,7 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     }
     case Page::chamber: b.readout(false); break;
     case Page::selfTest: b.tests(); break;
+    case Page::manualControl: b.manualControl(); break;
     case Page::testUnavailable:
         b.modal("Test unavailable", "Stop the active cycle before starting a self-test.", "OK");
         break;
@@ -1108,6 +1153,23 @@ void Ui::updateTest(const SelfTest& test) {
         replace(testPrompt_, test.active() ? "Lid detection bypassed during testing. Keep clear." :
                 (*test.detail() ? test.detail() : "Select a component to test again."));
     }
+}
+
+void Ui::updateManual(const ManualControl& manual) {
+    if (!spoolStatus_) return;
+    char speed[8];
+    lv_snprintf(speed, sizeof speed, "%u%%", manual.speed());
+    replace(spoolSpeed_, speed);
+    const bool reverse = manual.spoolCommand() == SpoolCommand::reverse;
+    switch (manual.spoolStatus()) {
+    case SpoolStatus::stopped: replace(spoolStatus_, "Stopped"); break;
+    case SpoolStatus::starting: replace(spoolStatus_, "Starting fan"); break;
+    case SpoolStatus::turning: replace(spoolStatus_, reverse ? "Turning in reverse" : "Turning forward"); break;
+    case SpoolStatus::noFan: replace(spoolStatus_, "No fan feedback"); break;
+    case SpoolStatus::timedOut: replace(spoolStatus_, "Stopped after 10 min"); break;
+    }
+    constexpr const char* ventNames[]{"Closed", "Not closed", "Moving", "Open", "Failed to move"};
+    for (unsigned i = 0; i < 2; ++i) replace(ventStatus_[i], ventNames[static_cast<unsigned>(manual.ventStatus(i))]);
 }
 
 void Ui::updateChart(const History& history, bool fahrenheit) {

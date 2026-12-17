@@ -10,6 +10,7 @@ enum class Page {
     finished, fault, lid, diagnostics, chamber, recovery, waitForSensors, storageError, controlUnavailable, tooHot, custom, experimental,
     unlock, sound, display, faultLog, selfTest, testUnavailable, graph, profileName, profileProgram, deleteProfile, temperature, profileLimit,
     temperatureLimit, uartMessages, uartRestart, powerOnSettings, powerOnWait, spoolRotation, fanControl, durationPicker,
+    manualControl,
 };
 
 enum class Action : unsigned {
@@ -25,7 +26,9 @@ enum class Action : unsigned {
     powerOnSettings, powerOnOff, powerOnLast, choosePowerOnProfile, filamentReminder,
     rotationOff, rotationInterval, rotationContinuous, rotationSpeed, rotationRuns, fanControl, precisionHeat,
     chooseDuration, shorterTime, longerTime, time8h, time24h, time48h, time72h, time96h,
-    fastRotation, nonStop
+    fastRotation, nonStop,
+    manualControl, spoolReverse, spoolStop, spoolForward, manualSpeed,
+    exhaustOpen, exhaustClose, inletOpen, inletClose
 };
 
 struct Readings {
@@ -44,6 +47,7 @@ struct UiContext {
     const FaultHistory* faults = nullptr;
     const SelfTest* test = nullptr;
     const History* history = nullptr;
+    const ManualControl* manual = nullptr;
     bool editingProfile = false;
     unsigned logOffset = 0;
     bool namedProfiles = false;
@@ -57,6 +61,7 @@ public:
     void update(const Cycle& cycle, const Readings& values);
     void updateCustom(const Filament& draft, bool fahrenheit);
     void updateTest(const SelfTest& test);
+    void updateManual(const ManualControl& manual);
     void updateChart(const History& history, bool fahrenheit);
     void updateUartMessages(const char* messages);
     const char* profileNameDraft() const;
@@ -122,6 +127,9 @@ private:
     lv_obj_t* testPrompt_ = nullptr;
     lv_obj_t* testYes_ = nullptr;
     lv_obj_t* testNo_ = nullptr;
+    lv_obj_t* spoolStatus_ = nullptr;
+    lv_obj_t* spoolSpeed_ = nullptr;
+    lv_obj_t* ventStatus_[2]{};
     lv_obj_t* chart_ = nullptr;
     lv_obj_t* chartSpan_ = nullptr;
     lv_chart_series_t* series_[3]{};

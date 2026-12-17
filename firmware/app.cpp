@@ -219,9 +219,16 @@ public:
         const auto before = cycle_.phase();
         const auto beforeNotice = cycle_.notice();
         const bool testing = test_.active();
+        const bool manual = manual_.active();
         const auto heatBudget = sensors_.heatBudget(now, testing);
         cycle_.update(now, inputs);
-        if (testing) {
+        if (manual) {
+            const auto report = hardware::telemetry().vents;
+            manual_.update(now, hardware::airflowReady(), hardware::ventsReached(), hardware::ventFaults(),
+                           (report.exhaustClosed ? 1u : 0u) | (report.inletClosed ? 2u : 0u));
+            // Manual control never heats.
+            hardware::publish(manual_.outputs(), now, manual_.takeRestart());
+        } else if (testing) {
             test_.update(now, inputs, hardware::ventsReached(), hardware::airflowReady(), playing_ != Sound::test);
             if (test_.takeBuzzer()) play(Sound::test, now);
             if (!test_.active()) cycle_.stop();
@@ -278,6 +285,8 @@ public:
         }
 
         dispatch(action, now, inputs);
+        // Leaving the page by any route, including an alert, ends manual control.
+        if (manual_.active() && page_ != Page::manualControl) closeManual(now);
         if (page_ == Page::powerOnWait) {
             const auto elapsed = now - powerOnAt_;
             constexpr auto delayMs = powerOnCountdownSeconds * 1000;
@@ -292,8 +301,8 @@ public:
         }
         if (deferredSave_ && page_ != Page::sound && page_ != Page::display &&
             page_ != Page::custom && page_ != Page::durationPicker && page_ != Page::temperature && page_ != Page::spoolRotation) checkpoint_ = true;
-        const bool rotating = testing || cycle_.outputs(now).motor;
-        if (!testing && journal_.needsPreparation() && now - prepareAt_ >= 5000) {
+        const bool rotating = testing || manual || cycle_.outputs(now).motor;
+        if (!testing && !manual && journal_.needsPreparation() && now - prepareAt_ >= 5000) {
             prepareAt_ = now;
             hardware::inhibitHeat();
             hardware::stopMotorForFlash();
@@ -326,8 +335,10 @@ public:
             if (uart::takeMessagesChanged() && page_ == Page::uartMessages) showUartMessages();
         }
         if (page_ == Page::selfTest) ui_.updateTest(test_);
+        if (page_ == Page::manualControl) ui_.updateManual(manual_);
         if (page_ == Page::graph) ui_.updateChart(currentHistory_, cycle_.settings.fahrenheit);
         const bool keepAwake = page_ == Page::boot || page_ == Page::powerOnWait || test_.active() ||
+                               manual_.spoolRequested() ||
                                cycle_.notice() != Notice::none || retrySave_ || faultPage(page_) ||
                                (page_ == Page::faultLog && faultPage(logReturn_)) ||
                                page_ == Page::lid || page_ == Page::waitForSensors || page_ == Page::testUnavailable ||
@@ -371,7 +382,7 @@ private:
 
     void go(Page page) {
         page_ = page;
-        ui_.show(page_, cycle_, {&draft_, &faults_, &test_, &currentHistory_,
+        ui_.show(page_, cycle_, {&draft_, &faults_, &test_, &currentHistory_, &manual_,
                                  editProfile_ < savedProfileCount && cycle_.settings.filaments[editProfile_].exists(),
                                  logOffset_, namedProfiles_, choosingPowerOn_ && page_ == Page::presets,
                                  cycle_.settings.powerOnProfile == firstSavedProfile + editProfile_});
@@ -461,7 +472,7 @@ private:
     }
 
     void start(std::uint32_t now, const Inputs& inputs, StartTrigger trigger = StartTrigger::manual) {
-        if (test_.active()) return;
+        if (test_.active() || manual_.active()) return;
         const auto previous = cycle_;
         const auto returnPage = startupPage();
         if (!watchdogReady_) {
@@ -613,6 +624,10 @@ private:
             cancelTest(now);
             go(Page::diagnostics);
             break;
+        case Page::manualControl:
+            closeManual(now);
+            go(Page::selfTest);
+            break;
         case Page::sound:
         case Page::experimental:
         case Page::display:
@@ -743,6 +758,45 @@ private:
         if (playing_ == Sound::test) silence();
         cycle_.stop();
         hardware::publish(cycle_.outputs(now), now);
+    }
+
+    void openManual(std::uint32_t now) {
+        if (page_ != Page::selfTest) return;
+        if (cycle_.cycleExists()) {
+            alert(Page::testUnavailable, page_);
+            return;
+        }
+        cancelTest(now);
+        cycle_.setManualFan(0, false);
+        manual_.open();
+        hardware::publish(manual_.outputs(), now, true);
+        go(Page::manualControl);
+    }
+
+    void closeManual(std::uint32_t now) {
+        if (!manual_.active()) return;
+        manual_.close();
+        // Return the vents to the idle position, as after a component test.
+        cycle_.stop();
+        hardware::publish(cycle_.outputs(now), now);
+    }
+
+    void manualCommand(Action action, std::uint32_t now) {
+        if (page_ != Page::manualControl || !manual_.active()) return;
+        switch (action) {
+        case Action::spoolReverse: manual_.spool(SpoolCommand::reverse, now); break;
+        case Action::spoolStop: manual_.spool(SpoolCommand::stop, now); break;
+        case Action::spoolForward: manual_.spool(SpoolCommand::forward, now); break;
+        case Action::manualSpeed:
+            manual_.setSpeed(minRotationSpeed + ui_.sliderValue() * rotationSpeedStep, cycle_.settings.rotationLimit());
+            return;
+        case Action::exhaustOpen: manual_.vent(1, VentTarget::open, now); break;
+        case Action::exhaustClose: manual_.vent(1, VentTarget::closed, now); break;
+        case Action::inletOpen: manual_.vent(2, VentTarget::open, now); break;
+        case Action::inletClose: manual_.vent(2, VentTarget::closed, now); break;
+        default: return;
+        }
+        go(Page::manualControl);
     }
 
     void dispatch(Action action, std::uint32_t now, const Inputs& inputs) {
@@ -970,6 +1024,15 @@ private:
             }
             break;
         case Action::allTests: startTest(TestItem::count, now); break;
+        case Action::manualControl: openManual(now); break;
+        case Action::spoolReverse:
+        case Action::spoolStop:
+        case Action::spoolForward:
+        case Action::manualSpeed:
+        case Action::exhaustOpen:
+        case Action::exhaustClose:
+        case Action::inletOpen:
+        case Action::inletClose: manualCommand(action, now); break;
         case Action::testPassed:
         case Action::testFailed:
             test_.confirm(now, action == Action::testPassed);
@@ -1018,6 +1081,7 @@ private:
     const bool powerOn_;
     HeatMonitor heatMonitor_;
     SelfTest test_;
+    ManualControl manual_;
     History currentHistory_;
     HeatControl heater_;
     Ui ui_;

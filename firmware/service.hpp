@@ -110,4 +110,52 @@ private:
     bool playBuzzer_ = false;
 };
 
+enum class SpoolCommand : unsigned { stop, forward, reverse };
+enum class SpoolStatus : unsigned { stopped, starting, turning, noFan, timedOut };
+enum class VentStatus : unsigned { closed, notClosed, moving, open, failed };
+
+// Direct control of the spool drive and vents from Diagnostics while no cycle exists.
+// The spool needs fan feedback like the rotation self-test; the heater stays off.
+class ManualControl {
+public:
+    static constexpr std::uint32_t spoolLimitMs = 10u * 60u * 1000u;
+    static constexpr std::uint32_t fanTimeoutMs = 3000;
+    // A new vent move cannot be reached sooner than VentDrive's 300 ms settling time.
+    static constexpr std::uint32_t ventReportDelayMs = 50;
+
+    void open() { *this = {}; active_ = true; }
+    void close() { *this = {}; }
+    bool active() const { return active_; }
+    void spool(SpoolCommand command, std::uint32_t now);
+    void setSpeed(unsigned percent, unsigned limit);
+    void vent(unsigned mask, VentTarget target, std::uint32_t now);
+    void update(std::uint32_t now, bool airflow, unsigned reached, unsigned faults, unsigned closedMask);
+    // True once after a repeated vent command, so the vent drive retries from the start.
+    bool takeRestart();
+    Outputs outputs() const;
+    SpoolCommand spoolCommand() const { return command_; }
+    SpoolStatus spoolStatus() const { return spool_; }
+    unsigned speed() const { return speed_; }
+    bool spoolRequested() const { return command_ != SpoolCommand::stop; }
+    unsigned ventMask() const { return ventMask_; }
+    VentTarget ventTarget() const { return ventTarget_; }
+    VentStatus ventStatus(unsigned index) const;
+
+private:
+    bool active_ = false;
+    bool restart_ = false;
+    SpoolCommand command_ = SpoolCommand::stop;
+    SpoolStatus spool_ = SpoolStatus::stopped;
+    unsigned speed_ = maxRotationSpeed;
+    std::uint32_t spoolSince_ = 0;
+    std::uint32_t airflowAt_ = 0;
+    unsigned ventMask_ = 0;
+    VentTarget ventTarget_ = VentTarget::hold;
+    std::uint32_t ventSince_ = 0;
+    bool ventReported_ = false;
+    unsigned reached_ = 0;
+    unsigned faults_ = 0;
+    unsigned closed_ = 0;
+};
+
 }  // namespace h1::cold

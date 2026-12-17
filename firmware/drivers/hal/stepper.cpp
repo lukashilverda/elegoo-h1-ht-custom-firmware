@@ -19,6 +19,7 @@ constexpr unsigned nominalStepsPerSecond = 500;
 constexpr unsigned maxSpeedPercent = 200;
 constexpr unsigned accelerationMs = 650;
 volatile bool running;
+bool reversed;
 unsigned targetStepsPerSecond;
 unsigned rampMs;
 bool high;
@@ -41,6 +42,7 @@ unsigned stepPeriod() {
 void initialize() {
     reg(rcu + 0x18) |= 1u << 4;
     setEnabled(false);
+    reversed = false;
     setDirectionHigh(false);
     setStepHigh(false);
     pinMode(gpioC, 1, 3);
@@ -83,6 +85,14 @@ void emergencyStop() {
     high = false;
     setEnabled(false);
     setStepHigh(false);
+}
+
+void setReverse(bool reverse) {
+    if (reverse == reversed) return;
+    // Change DIR only while STEP is idle. The restart's first edge follows 8 ms later.
+    if (running) emergencyStop();
+    reversed = reverse;
+    setDirectionHigh(reverse);
 }
 
 void setRotating(bool rotate, unsigned speedPercent) {
