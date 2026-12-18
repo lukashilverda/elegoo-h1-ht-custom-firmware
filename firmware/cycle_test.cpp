@@ -4,7 +4,6 @@
 #include "humidity_sensor.hpp"
 #include "storage.hpp"
 #include "service.hpp"
-#include "rpm_meter.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1290,15 +1289,6 @@ void testManualControl() {
     manual.close();
     out = manual.outputs();
     assert(!manual.active() && out.vents == VentTarget::hold && !out.motor && !out.motorReverse);
-
-    // Fan speed: 2 pulses a turn, so 50 pulses in half a second is 3000 RPM.
-    RpmMeter meter(500);
-    int rpm = -1;
-    assert(!meter.update(1000, 100, rpm) && rpm == -1);
-    assert(!meter.update(1499, 149, rpm) && rpm == -1);
-    assert(meter.update(1500, 150, rpm) && rpm == 3000);
-    meter.reset();
-    assert(!meter.update(2000, 400, rpm) && meter.update(2500, 400, rpm) && rpm == 0);
 }
 
 void testService() {

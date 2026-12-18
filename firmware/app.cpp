@@ -8,7 +8,6 @@
 #include "hal/touchscreen.h"
 #include "humidity_sensor.hpp"
 #include "storage.hpp"
-#include "rpm_meter.hpp"
 #include "uart.hpp"
 
 #include <cstring>
@@ -777,7 +776,7 @@ private:
         cancelTest(now);
         cycle_.setManualFan(0, false);
         manual_.open();
-        manualRpm_.reset();
+        rpmWindowAt_ = 0;
         hardware::publish(manual_.outputs(), now, true);
         go(Page::manualControl);
     }
@@ -792,10 +791,21 @@ private:
         hardware::publish(cycle_.outputs(now), now);
     }
 
-    // Fan speed over half-second windows, quick enough to follow the speed slider.
+    // The fan tachometer gives two pulses per revolution; measure over half a second.
     void reportManual(std::uint32_t now, const Inputs& inputs, const hardware::Telemetry& telemetry) {
+        constexpr std::uint32_t windowMs = 500;
+        constexpr unsigned pulsesPerRevolution = 2;
         auto readings = manual_.readings();
-        manualRpm_.update(now, telemetry.fanCaptures, readings.fanRpm);
+        if (!rpmWindowAt_) {
+            rpmWindowAt_ = now;
+            rpmCaptures_ = telemetry.fanCaptures;
+        } else if (now - rpmWindowAt_ >= windowMs) {
+            const auto interval = now - rpmWindowAt_;
+            const auto pulses = telemetry.fanCaptures - rpmCaptures_;
+            readings.fanRpm = static_cast<int>((pulses * (60000u / pulsesPerRevolution) + interval / 2) / interval);
+            rpmWindowAt_ = now;
+            rpmCaptures_ = telemetry.fanCaptures;
+        }
         readings.lidOpen = inputs.lidOpen;
         readings.ventClosed[0] = telemetry.vents.exhaustClosed;
         readings.ventClosed[1] = telemetry.vents.inletClosed;
@@ -1130,7 +1140,8 @@ private:
     HeatMonitor heatMonitor_;
     SelfTest test_;
     ManualControl manual_;
-    RpmMeter manualRpm_{500};
+    std::uint32_t rpmWindowAt_ = 0;
+    std::uint32_t rpmCaptures_ = 0;
     History currentHistory_;
     HeatControl heater_;
     Ui ui_;
