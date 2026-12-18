@@ -1185,6 +1185,112 @@ void testHomeTemperature() {
     assert(wrap.update(start + 1000u, start + 1000u, 7500, 55, false, true) == 5600);
 }
 
+void testManualControl() {
+    ManualControl manual;
+    assert(!manual.active() && !manual.outputs().fan && !manual.outputs().motor);
+    manual.spool(SpoolCommand::forward, 0); // Ignored until the page opens it.
+    assert(!manual.spoolRequested());
+
+    manual.open();
+    auto out = manual.outputs();
+    assert(!out.fan && !out.motor && !out.motorReverse && !out.diagnosticHeat && !out.lidDetection);
+    assert(out.vents == VentTarget::hold && out.manualDuty == 0);
+
+    // The spool turns without the fan.
+    manual.spool(SpoolCommand::forward, 1000);
+    out = manual.outputs();
+    assert(!out.fan && out.motor && out.motorWithoutFan && !out.motorReverse && out.motorSpeed == maxRotationSpeed);
+    assert(manual.spoolStatus() == SpoolStatus::turning);
+    manual.update(9000, false, 0, 0, 3);
+    assert(manual.spoolRequested() && manual.spoolStatus() == SpoolStatus::turning);
+
+    manual.spool(SpoolCommand::reverse, 2000);
+    out = manual.outputs();
+    assert(out.motor && out.motorReverse && manual.spoolStatus() == SpoolStatus::turning);
+    manual.setSpeed(25, 100);
+    assert(manual.speed() == minRotationSpeed);
+    manual.setSpeed(200, 100);
+    assert(manual.speed() == 100);
+    manual.setSpeed(175, 200);
+    assert(manual.outputs().motorSpeed == 175);
+    manual.spool(SpoolCommand::stop, 3000);
+    out = manual.outputs();
+    assert(!out.motor && !out.motorReverse && !out.motorWithoutFan && manual.spoolStatus() == SpoolStatus::stopped);
+
+    // The fan runs on its own and waits for its feedback.
+    manual.fan(true, 4000);
+    out = manual.outputs();
+    assert(out.fan && !out.motor && manual.fanStatus() == FanStatus::starting && out.manualDuty == 90);
+    manual.setFanDuty(5);
+    assert(manual.fanDuty() == ManualControl::minFanDuty && manual.outputs().manualDuty == 10);
+    manual.setFanDuty(150);
+    assert(manual.outputs().manualDuty == 100);
+    manual.setFanDuty(40);
+    assert(manual.outputs().manualDuty == 40);
+    manual.update(4500, false, 0, 0, 3);
+    assert(manual.fanStatus() == FanStatus::starting);
+    manual.update(4600, true, 0, 0, 3);
+    assert(manual.fanStatus() == FanStatus::running);
+    // Lost fan feedback stops the fan after the timeout.
+    manual.update(7500, false, 0, 0, 3);
+    assert(manual.fanRequested());
+    manual.update(7600, false, 0, 0, 3);
+    assert(!manual.fanRequested() && manual.fanStatus() == FanStatus::noFeedback && !manual.outputs().fan);
+    manual.fan(true, 8000);
+    manual.fan(false, 8100);
+    assert(!manual.fanRequested() && manual.fanStatus() == FanStatus::off && manual.outputs().manualDuty == 0);
+
+    // A forgotten fan or spool stops after ten minutes.
+    manual.fan(true, 10000);
+    manual.spool(SpoolCommand::forward, 10000);
+    for (std::uint32_t now = 10000; now < 10000 + ManualControl::spoolLimitMs; now += 1000) {
+        manual.update(now, true, 0, 0, 3);
+        assert(manual.spoolStatus() == SpoolStatus::turning && manual.fanStatus() == FanStatus::running);
+    }
+    manual.update(10000 + ManualControl::spoolLimitMs, true, 0, 0, 3);
+    assert(!manual.spoolRequested() && manual.spoolStatus() == SpoolStatus::timedOut);
+    assert(!manual.fanRequested() && manual.fanStatus() == FanStatus::timedOut);
+    manual.spool(SpoolCommand::forward, 700000);
+    manual.spool(SpoolCommand::stop, 700001);
+    assert(!manual.spoolRequested() && manual.spoolStatus() == SpoolStatus::stopped);
+
+    // Vents report the closed switch until a command selects one channel.
+    manual.update(800000, false, 0, 0, 2);
+    assert(manual.ventStatus(0) == VentStatus::notClosed && manual.ventStatus(1) == VentStatus::closed);
+    manual.vent(3, VentTarget::open, 800000);
+    manual.vent(1, VentTarget::hold, 800000);
+    assert(manual.ventMask() == 0);
+    manual.vent(1, VentTarget::open, 800000);
+    assert(!manual.takeRestart());
+    out = manual.outputs();
+    assert(out.vents == VentTarget::open && out.ventMask == 1 && !out.fan);
+    // A stale report from the previous move is ignored briefly.
+    manual.update(800010, false, 1, 0, 2);
+    assert(manual.ventStatus(0) == VentStatus::moving && manual.ventStatus(1) == VentStatus::closed);
+    manual.update(800400, false, 0, 0, 2);
+    assert(manual.ventStatus(0) == VentStatus::moving);
+    manual.update(801500, false, 1, 0, 0);
+    assert(manual.ventStatus(0) == VentStatus::open && manual.ventStatus(1) == VentStatus::notClosed);
+    manual.vent(1, VentTarget::closed, 802000);
+    assert(!manual.takeRestart());
+    // The new target does not inherit the old one's result: no false "Closed" while it moves.
+    assert(manual.ventStatus(0) == VentStatus::moving);
+    manual.update(808000, false, 0, 1, 0);
+    assert(manual.ventStatus(0) == VentStatus::failed);
+    // Repeating the command retries from the start.
+    manual.vent(1, VentTarget::closed, 809000);
+    assert(manual.takeRestart() && !manual.takeRestart());
+    manual.vent(2, VentTarget::closed, 810000);
+    out = manual.outputs();
+    assert(out.vents == VentTarget::closed && out.ventMask == 2);
+    manual.update(811500, false, 2, 0, 3);
+    assert(manual.ventStatus(0) == VentStatus::closed && manual.ventStatus(1) == VentStatus::closed);
+
+    manual.close();
+    out = manual.outputs();
+    assert(!manual.active() && out.vents == VentTarget::hold && !out.motor && !out.motorReverse);
+}
+
 void testService() {
     HeatMonitor monitor;
     assert(!monitor.update(0, 200, true));
@@ -1319,6 +1425,7 @@ int main() {
     testProfilesAndFaultHistory();
     testHomeTemperature();
     testService();
+    testManualControl();
     std::puts("Cycle, chamber sampling, interlocks, power loss and two-page journal passed.");
 }
 

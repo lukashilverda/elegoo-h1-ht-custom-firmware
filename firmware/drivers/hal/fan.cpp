@@ -15,15 +15,18 @@ void initialize() {
     reg(rcu + 0x0c) &= ~(1u << 11);
     pinWrite(gpioA, 9, true);
     pinMode(gpioA, 9, 0x8);
-    // CH0 PWM0 and CH1 direct input capture.
-    reg(timer + 0x18) = 0x160;
+    // CH0 PWM0 and CH1 direct input capture. The capture filter needs eight samples at
+    // fDTS/32 to agree: with CKDIV = 4 that is about 8.5 us at the 120 MHz timer clock
+    // (21 us on the 48 MHz fallback). It rejects glitches from the 25 kHz PWM switching,
+    // while real tach pulses last milliseconds.
+    reg(timer + 0x18) = 0xf160;
     reg(timer + 0x20) = (1u << 4) | 1u;
     periodCounts = coreClockHz() / 25000;
     reg(timer + 0x2c) = periodCounts - 1;
     setDutyPercent(0);
     reg(timer + 0x14) = 1;
     reg(timer + 0x44) = 1u << 15;
-    reg(timer) = 1;
+    reg(timer) = (2u << 8) | 1u; // CKDIV = 4 for the capture filter clock, counter enabled.
     pinMode(gpioA, 8, 0x0b);
 }
 

@@ -624,7 +624,8 @@ struct ScreenBuilder {
         if (diagnostic) {
             button({247, 160, 219, 78}, "Full self-test", Action::allTests, true);
             button({14, 248, 219, 58}, "Component tests", static_cast<Action>(static_cast<unsigned>(Action::testBase) + SelfTest::count));
-            if (cycle.cycleExists() || (context.history && context.history->size())) button({247, 248, 219, 58}, "Drying graph", Action::graph);
+            // The drying graph stays available from Home and the Chamber screen.
+            button({247, 248, 219, 58}, "Manual control", Action::manualControl);
         } else {
             ui.time_ = reading({247, 160, 219, 78}, cycle.nonStop() ? "Non-stop elapsed" : "Time remaining");
             if (cycle.cycleExists() || (context.history && context.history->size())) button({14, 248, 452, 46}, "Drying graph", Action::graph);
@@ -648,6 +649,112 @@ struct ScreenBuilder {
         ui.testYes_ = button({242, 275, 109, 39}, "Yes", Action::testPassed, true);
         ui.testNo_ = button({357, 275, 109, 39}, "No", Action::testFailed);
         if (context.test) ui.updateTest(*context.test);
+    }
+
+    void manualControl() {
+        backPanel("Manual control");
+        constexpr const char* names[]{"Fan", "Spool motor", "Vents"};
+        constexpr Action pages[]{Action::manualFanPage, Action::manualSpoolPage, Action::manualVentsPage};
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto index = static_cast<int>(i);
+            auto* entry = panel(root, {14 + (index % 2) * 228, 68 + (index / 2) * 44, 222, 39}, card, 7);
+            bind(entry, pages[i]);
+            lv_obj_align(text(entry, names[i], 0, 0, &lv_font_montserrat_14), LV_ALIGN_LEFT_MID, 8, 0);
+            ui.manualRows_[i] = text(entry, "", 0, 0, &lv_font_montserrat_14, accent);
+            lv_obj_align(ui.manualRows_[i], LV_ALIGN_RIGHT_MID, -7, 0);
+        }
+        text(root, "Lid detection is bypassed, so keep clear of the spool. The fan, spool and vents keep "
+             "running between these pages. Leaving Manual control stops them and closes the vents.",
+             14, 163, &lv_font_montserrat_14, muted, 452);
+        if (context.manual) ui.updateManual(*context.manual);
+    }
+
+    // A status line with two or three large buttons, shared by the fan and spool pages.
+    lv_obj_t* manualStatusCard() {
+        auto* field = panel(root, {14, 68, 452, 100}, card, 10);
+        text(field, "Status", 14, 12);
+        return field;
+    }
+
+    lv_obj_t* manualSpeedCard(int steps, int value, Action action) {
+        auto* field = panel(root, {14, 176, 452, 76}, card, 10);
+        text(field, "Speed", 14, 12);
+        slider(field, {24, 50, 404, 10}, 0, steps, value, action);
+        return field;
+    }
+
+    // One live sensor reading at the bottom of the fan and spool pages.
+    lv_obj_t* manualSensorCard(const char* caption) {
+        auto* field = panel(root, {14, 260, 452, 48}, card, 10);
+        lv_obj_align(text(field, caption, 0, 0, &lv_font_montserrat_14, muted), LV_ALIGN_LEFT_MID, 14, 0);
+        auto* value = text(field, "--", 0, 0, &lv_font_montserrat_16, accent);
+        lv_obj_align(value, LV_ALIGN_RIGHT_MID, -14, 0);
+        return value;
+    }
+
+    lv_obj_t* statusLabel(lv_obj_t* parent) {
+        auto* label = text(parent, "", 0, 0, &lv_font_montserrat_16, accent);
+        lv_obj_align(label, LV_ALIGN_TOP_RIGHT, -14, 12);
+        return label;
+    }
+
+    void manualFan() {
+        backPanel("Fan");
+        const auto* manual = context.manual;
+        auto* status = manualStatusCard();
+        ui.fanStatus_ = statusLabel(status);
+        button({10, 42, 211, 48}, "On", Action::manualFanOn, manual && manual->fanRequested(), status);
+        button({231, 42, 211, 48}, "Off", Action::manualFanOff, false, status);
+        const auto duty = manual ? manual->fanDuty() : 90u;
+        auto* speed = manualSpeedCard(
+            static_cast<int>((ManualControl::maxFanDuty - ManualControl::minFanDuty) / ManualControl::fanDutyStep),
+            static_cast<int>((duty - ManualControl::minFanDuty) / ManualControl::fanDutyStep), Action::manualFanSpeed);
+        ui.fanSpeed_ = statusLabel(speed);
+        ui.fanRpm_ = manualSensorCard("Measured speed (tachometer)");
+        if (manual) ui.updateManual(*manual);
+    }
+
+    void manualSpool() {
+        backPanel("Spool motor");
+        const auto* manual = context.manual;
+        const auto command = manual ? manual->spoolCommand() : SpoolCommand::stop;
+        auto* status = manualStatusCard();
+        ui.spoolStatus_ = statusLabel(status);
+        button({10, 42, 140, 48}, LV_SYMBOL_LEFT "  Reverse", Action::spoolReverse,
+               command == SpoolCommand::reverse, status);
+        button({156, 42, 140, 48}, LV_SYMBOL_STOP "  Stop", Action::spoolStop, false, status);
+        button({302, 42, 140, 48}, "Forward  " LV_SYMBOL_RIGHT, Action::spoolForward,
+               command == SpoolCommand::forward, status);
+        const auto limit = cycle.settings.rotationLimit();
+        const auto value = manual ? manual->speed() : maxRotationSpeed;
+        auto* speed = manualSpeedCard(static_cast<int>((limit - minRotationSpeed) / rotationSpeedStep),
+            static_cast<int>(((value > limit ? limit : value) - minRotationSpeed) / rotationSpeedStep), Action::manualSpeed);
+        ui.spoolSpeed_ = statusLabel(speed);
+        // Lid detection is bypassed here, so show the sensor instead.
+        ui.lidState_ = manualSensorCard("Lid sensor (detection bypassed)");
+        if (manual) ui.updateManual(*manual);
+    }
+
+    void manualVents() {
+        backPanel("Vents");
+        const auto* manual = context.manual;
+        // Channel 1 (exhaust) is the back vent and channel 2 (inlet) the bottom vent, as checked on
+        // a physical dryer.
+        constexpr const char* names[]{"Back vent", "Bottom vent"};
+        constexpr Action actions[][2]{{Action::exhaustOpen, Action::exhaustClose},
+                                      {Action::inletOpen, Action::inletClose}};
+        for (unsigned i = 0; i < 2; ++i) {
+            const bool selected = manual && manual->ventMask() == 1u << i;
+            const auto target = selected ? manual->ventTarget() : VentTarget::hold;
+            auto* field = panel(root, {14, 68 + static_cast<int>(i) * 124, 452, 116}, card, 10);
+            text(field, names[i], 14, 10);
+            ui.ventStatus_[i] = text(field, "", 0, 0, &lv_font_montserrat_16, accent);
+            lv_obj_align(ui.ventStatus_[i], LV_ALIGN_TOP_RIGHT, -14, 10);
+            ui.ventDetail_[i] = text(field, "", 14, 34, &lv_font_montserrat_14, muted);
+            button({10, 58, 211, 48}, "Open", actions[i][0], target == VentTarget::open, field);
+            button({231, 58, 211, 48}, "Close", actions[i][1], target == VentTarget::closed, field);
+        }
+        if (manual) ui.updateManual(*manual);
     }
 
     void graph() {
@@ -877,6 +984,9 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     humidityHoldSlider_ = humidityHoldLabel_ = nullptr;
     customTemperature_ = customTime_ = customHumidity_ = humiditySlider_ = nameInput_ = nameSummary_ = volumeLabel_ = nullptr;
     testPrompt_ = testYes_ = testNo_ = chart_ = chartSpan_ = nullptr;
+    fanStatus_ = fanSpeed_ = spoolStatus_ = spoolSpeed_ = ventStatus_[0] = ventStatus_[1] = nullptr;
+    manualRows_[0] = manualRows_[1] = manualRows_[2] = nullptr;
+    fanRpm_ = lidState_ = ventDetail_[0] = ventDetail_[1] = nullptr;
     uartMessages_ = nullptr;
     powerOnMessage_ = nullptr;
     chartCount_ = chartInterval_ = 0;
@@ -970,8 +1080,15 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     }
     case Page::chamber: b.readout(false); break;
     case Page::selfTest: b.tests(); break;
+    case Page::manualControl: b.manualControl(); break;
+    case Page::manualFan: b.manualFan(); break;
+    case Page::manualSpool: b.manualSpool(); break;
+    case Page::manualVents: b.manualVents(); break;
     case Page::testUnavailable:
         b.modal("Test unavailable", "Stop the active cycle before starting a self-test.", "OK");
+        break;
+    case Page::manualUnavailable:
+        b.modal("Manual control unavailable", "Stop the active cycle before using manual control.", "OK");
         break;
     case Page::graph: b.graph(); break;
     case Page::faultLog: b.errors(); break;
@@ -1108,6 +1225,67 @@ void Ui::updateTest(const SelfTest& test) {
         replace(testPrompt_, test.active() ? "Lid detection bypassed during testing. Keep clear." :
                 (*test.detail() ? test.detail() : "Select a component to test again."));
     }
+}
+
+void Ui::updateManual(const ManualControl& manual) {
+    char line[48];
+    constexpr const char* fanNames[]{"Off", "Starting", "Running", "No feedback, stopped", "Stopped after 10 min"};
+    const auto fan = manual.fanStatus();
+    replace(fanStatus_, fanNames[static_cast<unsigned>(fan)]);
+    lv_snprintf(line, sizeof line, "%u%%", manual.fanDuty());
+    replace(fanSpeed_, line);
+    if (fan == FanStatus::running || fan == FanStatus::starting) {
+        lv_snprintf(line, sizeof line, "%s, %u%%", fanNames[static_cast<unsigned>(fan)], manual.fanDuty());
+        replace(manualRows_[0], line);
+    } else {
+        replace(manualRows_[0], fan == FanStatus::noFeedback ? "No feedback" : fan == FanStatus::timedOut ? "Stopped" : "Off");
+    }
+
+    lv_snprintf(line, sizeof line, "%u%%", manual.speed());
+    replace(spoolSpeed_, line);
+    const bool reverse = manual.spoolCommand() == SpoolCommand::reverse;
+    switch (manual.spoolStatus()) {
+    case SpoolStatus::stopped:
+        replace(spoolStatus_, "Stopped");
+        replace(manualRows_[1], "Stopped");
+        break;
+    case SpoolStatus::turning:
+        replace(spoolStatus_, reverse ? "Turning in reverse" : "Turning forward");
+        lv_snprintf(line, sizeof line, "%s, %u%%", reverse ? "Reverse" : "Forward", manual.speed());
+        replace(manualRows_[1], line);
+        break;
+    case SpoolStatus::timedOut:
+        replace(spoolStatus_, "Stopped after 10 min");
+        replace(manualRows_[1], "Stopped");
+        break;
+    }
+
+    constexpr const char* ventNames[]{"Closed", "Not closed", "Moving", "Open", "Failed to move"};
+    VentStatus vents[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        vents[i] = manual.ventStatus(i);
+        replace(ventStatus_[i], ventNames[static_cast<unsigned>(vents[i])]);
+    }
+    const auto& readings = manual.readings();
+    if (readings.fanRpm < 0) {
+        replace(fanRpm_, "--");
+    } else {
+        lv_snprintf(line, sizeof line, "%d RPM", readings.fanRpm);
+        replace(fanRpm_, line);
+    }
+    replace(lidState_, readings.lidOpen ? "Open" : "Closed");
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto drive = readings.ventDrive[i];
+        lv_snprintf(line, sizeof line, "Switch: %s    Motor: %s", readings.ventClosed[i] ? "closed" : "not closed",
+                    drive == VentTarget::open ? "opening" : drive == VentTarget::closed ? "closing" : "off");
+        replace(ventDetail_[i], line);
+    }
+    const bool backClosed = vents[0] == VentStatus::closed;
+    const bool bottomClosed = vents[1] == VentStatus::closed;
+    replace(manualRows_[2], vents[0] == VentStatus::failed || vents[1] == VentStatus::failed ? "Failed" :
+                            vents[0] == VentStatus::moving || vents[1] == VentStatus::moving ? "Moving" :
+                            backClosed && bottomClosed ? "Both closed" :
+                            bottomClosed ? "Back open" : backClosed ? "Bottom open" : "Both open");
 }
 
 void Ui::updateChart(const History& history, bool fahrenheit) {

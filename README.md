@@ -40,6 +40,7 @@ An open-source replacement firmware for the **ELEGOO H1 HT filament dryer**. Get
 | Fan control | Manually adjust fan speed. |
 | Touchscreen settings | Configure lid detection, sounds and screen timeout. |
 | Diagnostics | Live sensor readings, component tests and a persistent error log. |
+| Manual control | Turn the spool forward or in reverse at a chosen speed, and open or close each vent, while no cycle is active. |
 | Experimental UART | Stream temperature, humidity and dryer status to an external serial terminal. |
 
 <details>
@@ -71,12 +72,23 @@ The latest graph is accessible on the finish screen and under **Home → Graph**
 
 </details>
 
+### Manual control
+
+Open **Settings → Diagnostics → Manual control**, available only when no cycle is active. It lists **Fan**, **Spool motor** and **Vents** with their current state; each opens its own page. The fan, spool and vents keep their state while you move between these pages.
+
+- **Fan:** On or Off, with the measured speed in RPM from the fan's tachometer and a speed slider from 10% to 100% PWM (90%, the normal drying duty, by default). The fan stops if it reports no rotation for 3 seconds, which can happen at very low speeds.
+- **Spool motor:** Reverse, Stop or Forward, with the lid sensor state shown because lid detection is bypassed, and with a speed slider from 50% to 100% (up to 200% if the experiment is on). Here the spool turns without the fan.
+- **Vents:** Open or Close the back or bottom vent. Each vent shows its closed-position switch and motor drive direction. The firmware's usual position check and retries apply. Tap the same button again to retry after a failure. The back vent is the firmware's exhaust channel and the bottom vent its inlet channel, confirmed with Manual control on a physical dryer.
+- The fan and spool stop after 10 minutes. The heater stays off. As with the component tests, lid detection is bypassed, so keep clear of the spool. Leaving Manual control stops the fan and spool and closes both vents with a full cycle stop. **Known issue:** that stop also clears an armed **Non-stop drying** run, without notice, so enable it again before pressing Start.
+
+Manual control, including reverse rotation, has been checked on a physical dryer.
+
 ### Experimental features
 
 Open **Settings → Experimental** and scroll down. The following two switches are new in Beta 0.21.
 
 - **Spool speed up to 200%** unlocks 125%, 150%, 175% and 200% under **Options → Spool rotation → Continuous**. Pause an active cycle before changing speed. The dryer remembers the selection. Switching the experiment off brings higher speeds back to 100%. Interval rotation and diagnostics keep their normal speed.
-- **Non-stop drying** applies to one manually started run. Enable it before starting, then confirm **Start non-stop drying?** on the touchscreen. It ignores the profile's time and humidity stop conditions for this run. Home shows elapsed drying time in hours and minutes. Pausing freezes the clock. Stop or restart clears the mode and preserves the profile. An interrupted non-stop run blocks automatic startup and requires a fresh manual start. It does not replace the last timed or humidity program.
+- **Non-stop drying** applies to one manually started run. Enable it before starting, then confirm **Start non-stop drying?** on the touchscreen. It ignores the profile's time and humidity stop conditions for this run. Home shows elapsed drying time in hours and minutes. Pausing freezes the clock. Stop or restart clears the mode and preserves the profile. An interrupted non-stop run blocks automatic startup and requires a fresh manual start. It does not replace the last timed or humidity program. **Known issue:** opening and leaving **Manual control**, or running a component test, clears an armed non-stop run without notice; check the setting again before pressing Start.
 
 Supervise these experiments. Long runs and higher speeds with a loaded spool have not been verified on a physical dryer.
 

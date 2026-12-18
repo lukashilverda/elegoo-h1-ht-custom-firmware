@@ -587,8 +587,9 @@ int main(int argc, char* argv[]) {
     ui.show(Page::diagnostics, cycle);
     ui.update(cycle, changed);
     saveFrame(output, "diagnostics");
-    assert(!hasLabel(lv_scr_act(), "Drying graph"));
+    assert(!hasLabel(lv_scr_act(), "Drying graph") && hasLabel(lv_scr_act(), "Manual control"));
     tap(ui, 355, 190, Action::allTests);
+    tap(ui, 356, 277, Action::manualControl);
     tap(ui, 102, 270, static_cast<Action>(static_cast<unsigned>(Action::testBase) + SelfTest::count));
 
     Cycle recovery({{11, false, Rotation::interval, true, true}, 245});
@@ -616,6 +617,82 @@ int main(int argc, char* argv[]) {
     saveFrame(output, "self-test");
     assert(hasLabel(lv_scr_act(), "Did you hear three rising tones?"));
     tap(ui, 295, 291, Action::testPassed);
+    assert(!hasLabel(lv_scr_act(), "Manual control"));
+
+    ManualControl manual;
+    manual.open();
+    UiContext manualContext{};
+    manualContext.manual = &manual;
+    ui.show(Page::manualControl, cycle, manualContext);
+    tick(); // Lay out the new screen before the first touch.
+    assert(hasLabel(lv_scr_act(), "Fan") && hasLabel(lv_scr_act(), "Spool motor") && hasLabel(lv_scr_act(), "Vents"));
+    assert(hasLabel(lv_scr_act(), "Off") && hasLabel(lv_scr_act(), "Stopped") && hasLabel(lv_scr_act(), "Both open"));
+    tap(ui, 125, 87, Action::manualFanPage);
+    tap(ui, 353, 87, Action::manualSpoolPage);
+    tap(ui, 125, 131, Action::manualVentsPage);
+    tap(ui, 58, 34, Action::back);
+
+    ui.show(Page::manualFan, cycle, manualContext);
+    tick();
+    assert(hasLabel(lv_scr_act(), "Off") && hasLabel(lv_scr_act(), "90%") && hasLabel(lv_scr_act(), "--"));
+    tap(ui, 129, 134, Action::manualFanOn);
+    tap(ui, 350, 134, Action::manualFanOff);
+    tap(ui, 100, 231, Action::manualFanSpeed);
+    tap(ui, 58, 34, Action::back);
+
+    ui.show(Page::manualSpool, cycle, manualContext);
+    tick();
+    assert(hasLabel(lv_scr_act(), "Stopped") && hasLabel(lv_scr_act(), "100%") && hasLabel(lv_scr_act(), "Closed"));
+    tap(ui, 94, 134, Action::spoolReverse);
+    tap(ui, 240, 134, Action::spoolStop);
+    tap(ui, 386, 134, Action::spoolForward);
+    tap(ui, 100, 231, Action::manualSpeed);
+
+    ui.show(Page::manualVents, cycle, manualContext);
+    tick();
+    assert(hasLabel(lv_scr_act(), "Back vent") && hasLabel(lv_scr_act(), "Bottom vent"));
+    tap(ui, 129, 150, Action::exhaustOpen);
+    tap(ui, 350, 150, Action::exhaustClose);
+    tap(ui, 129, 274, Action::inletOpen);
+    tap(ui, 350, 274, Action::inletClose);
+
+    manual.fan(true, 0);
+    manual.setFanDuty(60);
+    manual.spool(SpoolCommand::reverse, 0);
+    manual.setSpeed(75, cycle.settings.rotationLimit());
+    manual.vent(1, h1::VentTarget::open, 0);
+    manual.update(2000, true, 1, 0, 2);
+    ManualReadings readings;
+    readings.fanRpm = 1850;
+    readings.lidOpen = true;
+    readings.ventClosed[1] = true;
+    readings.ventDrive[0] = h1::VentTarget::open;
+    manual.report(readings);
+    ui.show(Page::manualControl, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "Running, 60%") && hasLabel(lv_scr_act(), "Reverse, 75%") &&
+           hasLabel(lv_scr_act(), "Back open"));
+    saveFrame(output, "manual-control");
+    ui.show(Page::manualFan, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "Running") && hasLabel(lv_scr_act(), "60%") && hasLabel(lv_scr_act(), "1850 RPM"));
+    saveFrame(output, "manual-fan");
+    ui.show(Page::manualSpool, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "Turning in reverse") && hasLabel(lv_scr_act(), "75%") && hasLabel(lv_scr_act(), "Open"));
+    saveFrame(output, "manual-spool");
+    ui.show(Page::manualVents, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "Open") && hasLabel(lv_scr_act(), "Closed"));
+    assert(hasLabel(lv_scr_act(), "Switch: not closed    Motor: opening") &&
+           hasLabel(lv_scr_act(), "Switch: closed    Motor: off"));
+    saveFrame(output, "manual-vents");
+    manual.update(9000, false, 0, 1, 2);
+    ui.updateManual(manual);
+    assert(hasLabel(lv_scr_act(), "Failed to move"));
+    ui.show(Page::manualControl, cycle, manualContext);
+    assert(hasLabel(lv_scr_act(), "No feedback") && hasLabel(lv_scr_act(), "Failed"));
+    // Manual control during a cycle has its own message, not the self-test one.
+    ui.show(Page::manualUnavailable, cycle, context);
+    assert(hasLabel(lv_scr_act(), "Stop the active cycle before using manual control.") &&
+           !hasLabel(lv_scr_act(), "Stop the active cycle before starting a self-test."));
+
     for (unsigned page = 0; page <= static_cast<unsigned>(Page::profileLimit); ++page) {
         ui.show(static_cast<Page>(page), cycle, context);
         ui.update(cycle, sample);

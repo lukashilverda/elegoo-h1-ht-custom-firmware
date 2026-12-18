@@ -154,6 +154,9 @@ struct Outputs {
     std::uint8_t ventMask = 3;
     bool diagnosticHeat = false;
     std::uint8_t motorSpeed = maxRotationSpeed;
+    bool motorReverse = false;
+    // Manual control only: turn the spool without confirmed fan rotation.
+    bool motorWithoutFan = false;
 };
 
 class Cycle {
