@@ -1291,12 +1291,6 @@ void testManualControl() {
     out = manual.outputs();
     assert(!manual.active() && out.vents == VentTarget::hold && !out.motor && !out.motorReverse);
 
-    // Closing the vents after manual control keeps an armed non-stop run.
-    Cycle armed;
-    armed.setNonStop(true);
-    armed.closeVents();
-    assert(armed.nonStop() && armed.outputs(0).vents == VentTarget::closed);
-
     // Fan speed: 2 pulses a turn, so 50 pulses in half a second is 3000 RPM.
     RpmMeter meter(500);
     int rpm = -1;

@@ -169,9 +169,6 @@ public:
     bool waitingForLid() const { return phase_ == Phase::paused && notice_ == Notice::lid; }
     void pause(std::uint32_t now);
     void stop();
-    // Returns the vents to the idle (closed) position and drops any manual fan request, without
-    // touching the rest of the cycle state, such as an armed non-stop run.
-    void closeVents();
     void acknowledge();
     void restoreDefaults();
     void setManualFan(unsigned percent, bool lidOpen);

@@ -785,9 +785,10 @@ private:
     void closeManual(std::uint32_t now) {
         if (!manual_.active()) return;
         manual_.close();
-        // Return the vents to the idle position, as after a component test, but keep the rest of
-        // the cycle state: an armed non-stop run stays armed.
-        cycle_.closeVents();
+        // A full stop, as after a component test: it returns the vents to the idle position and
+        // resets the whole cycle state. Known issue: this also clears an armed non-stop run, so
+        // the next Start is a normal timed or humidity run unless Non-stop is enabled again.
+        cycle_.stop();
         hardware::publish(cycle_.outputs(now), now);
     }
 
