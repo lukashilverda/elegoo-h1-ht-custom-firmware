@@ -275,6 +275,12 @@ void Cycle::stop() {
     manualFan_ = 0;
 }
 
+void Cycle::closeVents() {
+    vents_ = VentTarget::closed;
+    pendingVentClose_ = false;
+    manualFan_ = 0;
+}
+
 void Cycle::acknowledge() {
     notice_ = Notice::none;
     if (phase_ == Phase::finished) stop();

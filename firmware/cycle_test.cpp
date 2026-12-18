@@ -4,6 +4,7 @@
 #include "humidity_sensor.hpp"
 #include "storage.hpp"
 #include "service.hpp"
+#include "rpm_meter.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1273,6 +1274,8 @@ void testManualControl() {
     assert(manual.ventStatus(0) == VentStatus::open && manual.ventStatus(1) == VentStatus::notClosed);
     manual.vent(1, VentTarget::closed, 802000);
     assert(!manual.takeRestart());
+    // The new target does not inherit the old one's result: no false "Closed" while it moves.
+    assert(manual.ventStatus(0) == VentStatus::moving);
     manual.update(808000, false, 0, 1, 0);
     assert(manual.ventStatus(0) == VentStatus::failed);
     // Repeating the command retries from the start.
@@ -1287,6 +1290,21 @@ void testManualControl() {
     manual.close();
     out = manual.outputs();
     assert(!manual.active() && out.vents == VentTarget::hold && !out.motor && !out.motorReverse);
+
+    // Closing the vents after manual control keeps an armed non-stop run.
+    Cycle armed;
+    armed.setNonStop(true);
+    armed.closeVents();
+    assert(armed.nonStop() && armed.outputs(0).vents == VentTarget::closed);
+
+    // Fan speed: 2 pulses a turn, so 50 pulses in half a second is 3000 RPM.
+    RpmMeter meter(500);
+    int rpm = -1;
+    assert(!meter.update(1000, 100, rpm) && rpm == -1);
+    assert(!meter.update(1499, 149, rpm) && rpm == -1);
+    assert(meter.update(1500, 150, rpm) && rpm == 3000);
+    meter.reset();
+    assert(!meter.update(2000, 400, rpm) && meter.update(2500, 400, rpm) && rpm == 0);
 }
 
 void testService() {

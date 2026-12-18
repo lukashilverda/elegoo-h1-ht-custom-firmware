@@ -221,8 +221,10 @@ Automated tests cover simulated 96-hour drying, 30-second recovery checkpoints, 
 With Unicorn 2.1.4 installed, run from `firmware/`:
 
 ```sh
-python3 hardware_test.py build/h1ht-*.bin
+make hardware-test
 ```
+
+This tests the binary for the current build number; set `PYTHON=` to use another interpreter.
 
 For fixed-address builds, pass the corresponding binary and the same address using `--touch-i2c-address`.
 

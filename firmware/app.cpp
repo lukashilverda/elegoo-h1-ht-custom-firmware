@@ -8,6 +8,7 @@
 #include "hal/touchscreen.h"
 #include "humidity_sensor.hpp"
 #include "storage.hpp"
+#include "rpm_meter.hpp"
 #include "uart.hpp"
 
 #include <cstring>
@@ -344,6 +345,7 @@ public:
                                cycle_.notice() != Notice::none || retrySave_ || faultPage(page_) ||
                                (page_ == Page::faultLog && faultPage(logReturn_)) ||
                                page_ == Page::lid || page_ == Page::waitForSensors || page_ == Page::testUnavailable ||
+                               page_ == Page::manualUnavailable ||
                                (page_ == Page::selfTest && test_.hasFailure());
         screenIdle.update(now, sleepMinutes[cycle_.settings.displayTimeout], keepAwake);
         applyBacklight();
@@ -596,7 +598,8 @@ private:
         case Page::controlUnavailable:
         case Page::tooHot:
         case Page::waitForSensors:
-        case Page::testUnavailable: go(alertReturn_); break;
+        case Page::testUnavailable:
+        case Page::manualUnavailable: go(alertReturn_); break;
         default: break;
         }
     }
@@ -768,13 +771,13 @@ private:
     void openManual(std::uint32_t now) {
         if (page_ != Page::diagnostics) return;
         if (cycle_.cycleExists()) {
-            alert(Page::testUnavailable, page_);
+            alert(Page::manualUnavailable, page_);
             return;
         }
         cancelTest(now);
         cycle_.setManualFan(0, false);
         manual_.open();
-        rpmWindowAt_ = 0;
+        manualRpm_.reset();
         hardware::publish(manual_.outputs(), now, true);
         go(Page::manualControl);
     }
@@ -782,26 +785,16 @@ private:
     void closeManual(std::uint32_t now) {
         if (!manual_.active()) return;
         manual_.close();
-        // Return the vents to the idle position, as after a component test.
-        cycle_.stop();
+        // Return the vents to the idle position, as after a component test, but keep the rest of
+        // the cycle state: an armed non-stop run stays armed.
+        cycle_.closeVents();
         hardware::publish(cycle_.outputs(now), now);
     }
 
-    // The fan tachometer gives two pulses per revolution; measure over half a second.
+    // Fan speed over half-second windows, quick enough to follow the speed slider.
     void reportManual(std::uint32_t now, const Inputs& inputs, const hardware::Telemetry& telemetry) {
-        constexpr std::uint32_t windowMs = 500;
-        constexpr unsigned pulsesPerRevolution = 2;
         auto readings = manual_.readings();
-        if (!rpmWindowAt_) {
-            rpmWindowAt_ = now;
-            rpmCaptures_ = telemetry.fanCaptures;
-        } else if (now - rpmWindowAt_ >= windowMs) {
-            const auto interval = now - rpmWindowAt_;
-            const auto pulses = telemetry.fanCaptures - rpmCaptures_;
-            readings.fanRpm = static_cast<int>((pulses * (60000u / pulsesPerRevolution) + interval / 2) / interval);
-            rpmWindowAt_ = now;
-            rpmCaptures_ = telemetry.fanCaptures;
-        }
+        manualRpm_.update(now, telemetry.fanCaptures, readings.fanRpm);
         readings.lidOpen = inputs.lidOpen;
         readings.ventClosed[0] = telemetry.vents.exhaustClosed;
         readings.ventClosed[1] = telemetry.vents.inletClosed;
@@ -838,6 +831,11 @@ private:
         case Action::inletOpen: manual_.vent(2, VentTarget::open, now); break;
         case Action::inletClose: manual_.vent(2, VentTarget::closed, now); break;
         default: return;
+        }
+        // Send a vent command now, so its report delay runs from when the drive actually changes.
+        if (action == Action::exhaustOpen || action == Action::exhaustClose || action == Action::inletOpen ||
+            action == Action::inletClose) {
+            hardware::publish(manual_.outputs(), now, manual_.takeRestart());
         }
         go(page_);
     }
@@ -1131,8 +1129,7 @@ private:
     HeatMonitor heatMonitor_;
     SelfTest test_;
     ManualControl manual_;
-    std::uint32_t rpmWindowAt_ = 0;
-    std::uint32_t rpmCaptures_ = 0;
+    RpmMeter manualRpm_{500};
     History currentHistory_;
     HeatControl heater_;
     Ui ui_;

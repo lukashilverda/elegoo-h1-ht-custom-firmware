@@ -1089,6 +1089,9 @@ void Ui::show(Page page, const Cycle& cycle, const UiContext& context) {
     case Page::testUnavailable:
         b.modal("Test unavailable", "Stop the active cycle before starting a self-test.", "OK");
         break;
+    case Page::manualUnavailable:
+        b.modal("Manual control unavailable", "Stop the active cycle before using manual control.", "OK");
+        break;
     case Page::graph: b.graph(); break;
     case Page::faultLog: b.errors(); break;
     case Page::sound: b.soundSettings(); break;

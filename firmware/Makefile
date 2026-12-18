@@ -33,7 +33,7 @@ ARM_OBJECTS := $(addprefix $(BUILD)/app/,$(APP:.cpp=.o)) \
                $(addprefix $(BUILD)/lvgl/,$(LVGL_C:.c=.o))
 HOST_LVGL := $(addprefix $(BUILD)/host/,$(LVGL_C:.c=.o))
 
-.PHONY: all check-lvgl package test preview
+.PHONY: all check-lvgl package test preview hardware-test
 all: $(TARGET).bin
 
 check-lvgl:
@@ -93,3 +93,7 @@ preview: $(BUILD)/ui_test
 
 -include $(ARM_OBJECTS:.o=.d) $(HOST_LVGL:.o=.d)
 
+# Runs the Unicorn emulator tests on this build's binary.
+PYTHON ?= python3
+hardware-test: $(TARGET).bin
+	$(PYTHON) hardware_test.py $<

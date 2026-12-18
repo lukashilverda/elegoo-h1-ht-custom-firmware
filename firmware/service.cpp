@@ -270,6 +270,8 @@ void ManualControl::vent(unsigned mask, VentTarget target, std::uint32_t now) {
     ventTarget_ = target;
     ventSince_ = now;
     ventReported_ = false;
+    // The previous command's result belongs to the old target; report nothing until the new one is seen.
+    reached_ = faults_ = 0;
 }
 
 void ManualControl::update(std::uint32_t now, bool airflow, unsigned reached, unsigned faults, unsigned closedMask) {

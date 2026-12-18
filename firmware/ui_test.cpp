@@ -689,6 +689,10 @@ int main(int argc, char* argv[]) {
     assert(hasLabel(lv_scr_act(), "Failed to move"));
     ui.show(Page::manualControl, cycle, manualContext);
     assert(hasLabel(lv_scr_act(), "No feedback") && hasLabel(lv_scr_act(), "Failed"));
+    // Manual control during a cycle has its own message, not the self-test one.
+    ui.show(Page::manualUnavailable, cycle, context);
+    assert(hasLabel(lv_scr_act(), "Stop the active cycle before using manual control.") &&
+           !hasLabel(lv_scr_act(), "Stop the active cycle before starting a self-test."));
 
     for (unsigned page = 0; page <= static_cast<unsigned>(Page::profileLimit); ++page) {
         ui.show(static_cast<Page>(page), cycle, context);

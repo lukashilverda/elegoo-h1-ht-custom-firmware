@@ -10,7 +10,7 @@ enum class Page {
     finished, fault, lid, diagnostics, chamber, recovery, waitForSensors, storageError, controlUnavailable, tooHot, custom, experimental,
     unlock, sound, display, faultLog, selfTest, testUnavailable, graph, profileName, profileProgram, deleteProfile, temperature, profileLimit,
     temperatureLimit, uartMessages, uartRestart, powerOnSettings, powerOnWait, spoolRotation, fanControl, durationPicker,
-    manualControl, manualFan, manualSpool, manualVents,
+    manualControl, manualFan, manualSpool, manualVents, manualUnavailable,
 };
 
 enum class Action : unsigned {
