@@ -738,7 +738,8 @@ struct ScreenBuilder {
     void manualVents() {
         backPanel("Vents");
         const auto* manual = context.manual;
-        // Channel 1 (exhaust) is assumed to be the back vent and channel 2 (inlet) the bottom vent.
+        // Channel 1 (exhaust) is the back vent and channel 2 (inlet) the bottom vent, as checked on
+        // a physical dryer.
         constexpr const char* names[]{"Back vent", "Bottom vent"};
         constexpr Action actions[][2]{{Action::exhaustOpen, Action::exhaustClose},
                                       {Action::inletOpen, Action::inletClose}};
