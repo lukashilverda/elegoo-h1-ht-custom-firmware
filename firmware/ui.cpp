@@ -1,5 +1,4 @@
 #include "ui.hpp"
-#include "version.hpp"
 
 #include <cstring>
 
@@ -827,10 +826,8 @@ struct ScreenBuilder {
         backPanel("About");
         panel(root, {14, 67, 452, 237}, card, 12);
         text(root, "ELEGOO H1 HT", 29, 92, &lv_font_montserrat_24);
-        // The build number gets its own line so it stays clear of the QR code.
-        text(root, "SPA001-MB V1.2  /  Beta " H1_VERSION, 30, 126, &lv_font_montserrat_14, muted);
-        text(root, "Build " H1_BUILD, 30, 144, &lv_font_montserrat_14, muted);
-        text(root, "Made by Lukas Hilverda", 30, 176, &lv_font_montserrat_16);
+        text(root, "SPA001-MB V1.2  /  Beta 0.21", 30, 128, &lv_font_montserrat_14, muted);
+        text(root, "Made by Lukas Hilverda", 30, 161, &lv_font_montserrat_16);
         text(root, "lukashilverda.nl", 30, 232, &lv_font_montserrat_14, muted);
         text(root, "github.com/lukashilverda/\nelegoo-h1-ht-custom-firmware", 30, 250, &lv_font_montserrat_14, muted);
         auto* quietZone = panel(root, {286, 101, 164, 164}, 0xffffff, 4);

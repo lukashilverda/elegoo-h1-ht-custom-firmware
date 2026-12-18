@@ -179,7 +179,7 @@ make package
 | `make preview` | Run the LVGL interface on the host and generate PPM screenshots. |
 | `make package` | Build and package the microSD firmware update. |
 
-The build produces `firmware/build/ELEGOO_H1_HT_Beta_<version>_build<n>.zip`, named from `firmware/version.hpp`. Settings → About shows the same version and build number.
+The build produces `firmware/build/ELEGOO_H1_HT_Beta_0.21.zip`.
 
 <details>
 <summary><strong>Advanced build options and hardware compatibility</strong></summary>
@@ -221,10 +221,8 @@ Automated tests cover simulated 96-hour drying, 30-second recovery checkpoints, 
 With Unicorn 2.1.4 installed, run from `firmware/`:
 
 ```sh
-make hardware-test
+python3 hardware_test.py build/h1ht-beta-0.21.bin
 ```
-
-This tests the binary for the current build number; set `PYTHON=` to use another interpreter.
 
 For fixed-address builds, pass the corresponding binary and the same address using `--touch-i2c-address`.
 

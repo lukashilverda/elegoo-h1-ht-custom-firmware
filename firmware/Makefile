@@ -6,10 +6,8 @@ BUILD ?= build
 ifneq ($(TOUCH_I2C_ADDRESS),)
 override BUILD := $(BUILD)/touch-$(TOUCH_I2C_ADDRESS)
 endif
-VERSION := $(shell sed -n 's/.*define H1_VERSION "\(.*\)"/\1/p' version.hpp)
-BUILD_NUMBER := $(shell sed -n 's/.*define H1_BUILD "\(.*\)"/\1/p' version.hpp)
-TARGET := $(BUILD)/h1ht-beta-$(VERSION)-build$(BUILD_NUMBER)
-PACKAGE ?= $(BUILD)/ELEGOO_H1_HT_Beta_$(VERSION)_build$(BUILD_NUMBER).zip
+TARGET := $(BUILD)/h1ht-beta-0.21
+PACKAGE ?= $(BUILD)/ELEGOO_H1_HT_Beta_0.21.zip
 LVGL_DIR ?= ../lvgl
 NEWLIB_SYSROOT ?=
 REFERENCE := drivers
@@ -33,7 +31,7 @@ ARM_OBJECTS := $(addprefix $(BUILD)/app/,$(APP:.cpp=.o)) \
                $(addprefix $(BUILD)/lvgl/,$(LVGL_C:.c=.o))
 HOST_LVGL := $(addprefix $(BUILD)/host/,$(LVGL_C:.c=.o))
 
-.PHONY: all check-lvgl package test preview hardware-test
+.PHONY: all check-lvgl package test preview
 all: $(TARGET).bin
 
 check-lvgl:
@@ -93,7 +91,3 @@ preview: $(BUILD)/ui_test
 
 -include $(ARM_OBJECTS:.o=.d) $(HOST_LVGL:.o=.d)
 
-# Runs the Unicorn emulator tests on this build's binary.
-PYTHON ?= python3
-hardware-test: $(TARGET).bin
-	$(PYTHON) hardware_test.py $<
