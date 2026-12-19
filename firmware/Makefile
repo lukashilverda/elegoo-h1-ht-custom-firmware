@@ -16,7 +16,8 @@ HAL := board.cpp i2c.cpp sensors.cpp humidity_sensor.cpp vent_control.cpp heat_c
 LVGL_C := $(shell cd "$(LVGL_DIR)" 2>/dev/null && find src -name '*.c' | LC_ALL=C sort)
 LV_CONF := -I. -isystem $(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE
 COMMON := -Os -ffunction-sections -fdata-sections
-CPU := -mcpu=cortex-m4 -mthumb -mfloat-abi=soft
+# Single-precision FPU; Reset_Handler enables it.
+CPU := -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16
 # Keep conditional register writes outside multi-instruction IT blocks for the MMIO tests.
 ARM_C := $(CPU) $(COMMON) -DH1_ARM_FIRMWARE -ffreestanding -fno-if-conversion -fno-if-conversion2
 ARM_CPP = $(ARM_C) -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics \

@@ -90,8 +90,16 @@ extern "C" [[gnu::naked]] void Reset_Handler() {
         "msr msp, r0\n"
         "movs r0, #0\n"
         "msr control, r0\n"
+        // The firmware is built for the FPU (GD32F303 datasheet section 3.1), which is off after
+        // reset. Grant full access to CP10 and CP11 before any C++ code can use it.
+        "ldr r0, =0xe000ed88\n"
+        "ldr r1, [r0]\n"
+        "orr r1, r1, #0xf00000\n"
+        "str r1, [r0]\n"
+        "dsb\n"
         "isb\n"
         "b boot\n"
+        ".ltorg\n"
     );
 }
 
