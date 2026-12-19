@@ -110,4 +110,78 @@ private:
     bool playBuzzer_ = false;
 };
 
+enum class SpoolCommand : unsigned { stop, forward, reverse };
+enum class SpoolStatus : unsigned { stopped, turning, timedOut };
+enum class FanStatus : unsigned { off, starting, running, noFeedback, timedOut };
+enum class VentStatus : unsigned { closed, notClosed, moving, open, failed };
+
+// Live sensor data shown on the manual control pages.
+struct ManualReadings {
+    int fanRpm = -1; // Negative until the first measurement window completes.
+    bool lidOpen = false;
+    bool ventClosed[2]{};
+    VentTarget ventDrive[2]{VentTarget::hold, VentTarget::hold};
+};
+
+// Direct control of the spool drive and vents from Diagnostics while no cycle exists.
+// The fan and spool run independently; the heater stays off.
+class ManualControl {
+public:
+    // Both the fan and the spool stop by themselves after ten minutes.
+    static constexpr std::uint32_t spoolLimitMs = 10u * 60u * 1000u;
+    static constexpr std::uint32_t fanTimeoutMs = 3000;
+    static constexpr unsigned minFanDuty = 10;
+    static constexpr unsigned maxFanDuty = 100;
+    static constexpr unsigned fanDutyStep = 10;
+    // A new vent move cannot be reached sooner than VentDrive's 300 ms settling time.
+    static constexpr std::uint32_t ventReportDelayMs = 50;
+
+    void open() { *this = {}; active_ = true; }
+    void close() { *this = {}; }
+    bool active() const { return active_; }
+    void fan(bool on, std::uint32_t now);
+    void setFanDuty(unsigned percent);
+    void spool(SpoolCommand command, std::uint32_t now);
+    void setSpeed(unsigned percent, unsigned limit);
+    void vent(unsigned mask, VentTarget target, std::uint32_t now);
+    void update(std::uint32_t now, bool airflow, unsigned reached, unsigned faults, unsigned closedMask);
+    // True once after a repeated vent command, so the vent drive retries from the start.
+    bool takeRestart();
+    Outputs outputs() const;
+    SpoolCommand spoolCommand() const { return command_; }
+    SpoolStatus spoolStatus() const { return spool_; }
+    bool fanRequested() const { return fanOn_; }
+    FanStatus fanStatus() const { return fan_; }
+    unsigned fanDuty() const { return fanDuty_; }
+    unsigned speed() const { return speed_; }
+    bool spoolRequested() const { return command_ != SpoolCommand::stop; }
+    unsigned ventMask() const { return ventMask_; }
+    VentTarget ventTarget() const { return ventTarget_; }
+    VentStatus ventStatus(unsigned index) const;
+    void report(const ManualReadings& readings) { readings_ = readings; }
+    const ManualReadings& readings() const { return readings_; }
+
+private:
+    bool active_ = false;
+    bool restart_ = false;
+    SpoolCommand command_ = SpoolCommand::stop;
+    SpoolStatus spool_ = SpoolStatus::stopped;
+    bool fanOn_ = false;
+    FanStatus fan_ = FanStatus::off;
+    // Matches the fan's normal drying duty.
+    unsigned fanDuty_ = 90;
+    std::uint32_t fanSince_ = 0;
+    unsigned speed_ = maxRotationSpeed;
+    std::uint32_t spoolSince_ = 0;
+    std::uint32_t airflowAt_ = 0;
+    unsigned ventMask_ = 0;
+    VentTarget ventTarget_ = VentTarget::hold;
+    std::uint32_t ventSince_ = 0;
+    bool ventReported_ = false;
+    unsigned reached_ = 0;
+    unsigned faults_ = 0;
+    unsigned closed_ = 0;
+    ManualReadings readings_{};
+};
+
 }  // namespace h1::cold

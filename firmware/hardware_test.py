@@ -31,7 +31,7 @@ BUZZ_PIN = 1 << 10
 BOOT_NOTES = [960, 960]
 NORMAL_PWM, WARMUP_PWM = 4320, 3840
 LID_OPEN = 1 << 2
-MOTOR_DISABLED, MOTOR_STEP = 1 << 1, 1 << 3
+MOTOR_DISABLED, MOTOR_DIRECTION, MOTOR_STEP = 1 << 1, 1 << 2, 1 << 3
 VENT_READY, VENT_MASK = 1 << 11, 0x3C0
 VENT_CLOSE, VENT_OPEN = (1 << 6) | (1 << 9), (1 << 7) | (1 << 8)
 I2C_PINS = (3 << 6) | (3 << 10)
@@ -232,22 +232,28 @@ class Board:
     def call(self, name, *arguments, timeout=1_000_000):
         for register, argument in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), arguments):
             self.cpu.reg_write(register, argument)
+        # Reserve an 8-byte aligned frame below SP for stacked arguments, as a caller would.
+        stack = self.cpu.reg_read(UC_ARM_REG_SP)
+        frame = (4 * len(arguments[4:]) + 7) & ~7
+        self.cpu.reg_write(UC_ARM_REG_SP, stack - frame)
         for i, argument in enumerate(arguments[4:]):
-            self.write(self.cpu.reg_read(UC_ARM_REG_SP) + 4 * i, argument)
+            self.write(stack - frame + 4 * i, argument)
         self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
         self.cpu.emu_start(self.symbols[name] | 1, RETURN, timeout=timeout)
         assert self.cpu.reg_read(UC_ARM_REG_PC) == RETURN, name
+        self.cpu.reg_write(UC_ARM_REG_SP, stack)
         return self.cpu.reg_read(UC_ARM_REG_R0)
 
     def hw(self, name, *arguments):
         return self.call("h1::cold::hardware::" + name, *arguments)
 
     def publish(self, now, vent=0, fan=False, motor=False, lid=True, restart=False, heat=0, warmup=False, vent_mask=3,
-                diagnostic_heat=False, motor_speed=100):
-        # AAPCS packs these output fields into two register words.
+                diagnostic_heat=False, motor_speed=100, motor_reverse=False, motor_without_fan=False):
+        # AAPCS packs these output fields into three register words.
         command = vent | (fan << 8) | (motor << 16) | (lid << 24)
         self.hw("publish(h1::cold::Outputs, unsigned long, bool, unsigned long, bool)",
-                command, (vent_mask << 8) | (diagnostic_heat << 16) | (motor_speed << 24), now, restart, heat, warmup)
+                command, (vent_mask << 8) | (diagnostic_heat << 16) | (motor_speed << 24), int(motor_reverse) | (motor_without_fan << 8),
+                now, restart, heat, warmup)
 
     def tick(self, now, fan_pulse=False):
         self.write(self.ticks, now)
@@ -784,6 +790,51 @@ def test_step_timing(board):
         assert board.step(at_ms=1200) == (True, 40)
         assert board.step(at_ms=1200) == (False, period - 40)
         board.call(rotate, False, 100)
+
+
+def test_reverse_rotation(board):
+    board.call("h1::board::initialize()")
+    board.hw("initialize()")
+    board.write(PC + 8, VENT_READY)
+    assert not board.read(PC + 0x0C) & MOTOR_DIRECTION
+    for now in (20, 21, 22):
+        board.publish(now, fan=True, motor=True, lid=False, motor_reverse=True)
+        board.tick(now, fan_pulse=True)
+    pins = board.tick(23, fan_pulse=True)
+    assert pins & MOTOR_DIRECTION and not pins & MOTOR_DISABLED and board.read(STEP_TIMER)
+    assert board.read(STEP_TIMER + 0x34) == 8000 and not pins & MOTOR_STEP
+
+    # A direction change stops the pulse train and restarts it from the initial rate.
+    assert board.step(at_ms=24) == (True, 40)
+    assert board.step(at_ms=24)[0] is False and board.read(STEP_TIMER + 0x34) != 8000
+    board.publish(24, fan=True, motor=True, lid=False)
+    pins = board.tick(24, fan_pulse=True)
+    assert not pins & MOTOR_DIRECTION and not pins & MOTOR_DISABLED and not pins & MOTOR_STEP
+    assert board.read(STEP_TIMER + 0x34) == 8000 and board.read(STEP_TIMER + 0x24) == 0
+
+    # DIR follows the request while stopped, and default outputs return it to forward.
+    board.publish(25, fan=True, motor=False, lid=False, motor_reverse=True)
+    pins = board.tick(25, fan_pulse=True)
+    assert pins & MOTOR_DISABLED and not board.read(STEP_TIMER)
+    board.publish(26)
+    assert not board.tick(26) & MOTOR_DIRECTION
+
+
+def test_manual_spool_without_fan(board):
+    board.call("h1::board::initialize()")
+    board.hw("initialize()")
+    board.write(PC + 8, VENT_READY)
+    # Without the manual flag the spool waits for fan feedback.
+    board.publish(20, motor=True, lid=False)
+    assert board.tick(20) & MOTOR_DISABLED and not board.read(STEP_TIMER)
+    # Manual control turns it with the fan off, in either direction.
+    board.publish(21, motor=True, lid=False, motor_without_fan=True, motor_reverse=True)
+    pins = board.tick(21)
+    assert not pins & MOTOR_DISABLED and pins & MOTOR_DIRECTION and board.read(STEP_TIMER)
+    assert not board.read(FAN_COMPARE)
+    # The output lease still stops it when the foreground stops publishing.
+    assert not board.tick(300) & MOTOR_DISABLED
+    assert board.tick(321) & MOTOR_DISABLED and not board.read(STEP_TIMER)
 
 
 def test_fan_qualification(board):
@@ -1393,6 +1444,8 @@ def main():
     test_fan_qualification(Board(args.image, args.nm))
     test_manual_fan(Board(args.image, args.nm))
     test_warmup_fan(Board(args.image, args.nm))
+    test_reverse_rotation(Board(args.image, args.nm))
+    test_manual_spool_without_fan(Board(args.image, args.nm))
     test_buzzer(Board(args.image, args.nm))
     test_diagnostic_vent_channels(Board(args.image, args.nm))
     test_open_lid_heater_diagnostic(Board(args.image, args.nm))

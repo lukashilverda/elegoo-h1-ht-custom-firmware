@@ -229,4 +229,105 @@ bool SelfTest::takeBuzzer() {
     return play;
 }
 
+void ManualControl::fan(bool on, std::uint32_t now) {
+    if (!active_) return;
+    if (!on) {
+        fanOn_ = false;
+        fan_ = FanStatus::off;
+        return;
+    }
+    if (!fanOn_) {
+        airflowAt_ = now;
+        fan_ = FanStatus::starting;
+    }
+    fanOn_ = true;
+    fanSince_ = now;
+}
+
+void ManualControl::setFanDuty(unsigned percent) {
+    if (percent < minFanDuty) percent = minFanDuty;
+    if (percent > maxFanDuty) percent = maxFanDuty;
+    fanDuty_ = percent;
+}
+
+void ManualControl::spool(SpoolCommand command, std::uint32_t now) {
+    if (!active_) return;
+    command_ = command;
+    spool_ = command == SpoolCommand::stop ? SpoolStatus::stopped : SpoolStatus::turning;
+    spoolSince_ = now;
+}
+
+void ManualControl::setSpeed(unsigned percent, unsigned limit) {
+    if (percent < minRotationSpeed) percent = minRotationSpeed;
+    if (percent > limit) percent = limit;
+    speed_ = percent;
+}
+
+void ManualControl::vent(unsigned mask, VentTarget target, std::uint32_t now) {
+    if (!active_ || (mask != 1u && mask != 2u) || target == VentTarget::hold) return;
+    restart_ = mask == ventMask_ && target == ventTarget_;
+    ventMask_ = mask;
+    ventTarget_ = target;
+    ventSince_ = now;
+    ventReported_ = false;
+    // The previous command's result belongs to the old target; report nothing until the new one is seen.
+    reached_ = faults_ = 0;
+}
+
+void ManualControl::update(std::uint32_t now, bool airflow, unsigned reached, unsigned faults, unsigned closedMask) {
+    if (!active_) return;
+    closed_ = closedMask;
+    if (ventMask_ && (ventReported_ || now - ventSince_ >= ventReportDelayMs)) {
+        ventReported_ = true;
+        reached_ = reached;
+        faults_ = faults;
+    } else {
+        reached_ = faults_ = 0;
+    }
+    if (command_ != SpoolCommand::stop && now - spoolSince_ >= spoolLimitMs) {
+        command_ = SpoolCommand::stop;
+        spool_ = SpoolStatus::timedOut;
+    }
+    if (!fanOn_) return;
+    if (now - fanSince_ >= spoolLimitMs) {
+        fanOn_ = false;
+        fan_ = FanStatus::timedOut;
+    } else if (airflow) {
+        airflowAt_ = now;
+        fan_ = FanStatus::running;
+    } else if (now - airflowAt_ >= fanTimeoutMs) {
+        fanOn_ = false;
+        fan_ = FanStatus::noFeedback;
+    } else {
+        fan_ = FanStatus::starting;
+    }
+}
+
+bool ManualControl::takeRestart() {
+    const bool restart = restart_;
+    restart_ = false;
+    return restart;
+}
+
+Outputs ManualControl::outputs() const {
+    const bool turn = active_ && command_ != SpoolCommand::stop;
+    // Like the component tests, bypass lid detection: the user watches the spool with the lid open.
+    // The spool turns without the fan here; the output lease still stops it.
+    const bool fan = active_ && fanOn_;
+    return {active_ ? ventTarget_ : VentTarget::hold, fan, turn, false,
+            static_cast<std::uint8_t>(fan ? fanDuty_ : 0u),
+            static_cast<std::uint8_t>(ventMask_ ? ventMask_ : 3u), false,
+            static_cast<std::uint8_t>(speed_), turn && command_ == SpoolCommand::reverse, turn};
+}
+
+VentStatus ManualControl::ventStatus(unsigned index) const {
+    const auto bit = 1u << index;
+    if (ventMask_ == bit) {
+        if (faults_ & bit) return VentStatus::failed;
+        if (reached_ & bit) return ventTarget_ == VentTarget::open ? VentStatus::open : VentStatus::closed;
+        return VentStatus::moving;
+    }
+    return closed_ & bit ? VentStatus::closed : VentStatus::notClosed;
+}
+
 }  // namespace h1::cold
