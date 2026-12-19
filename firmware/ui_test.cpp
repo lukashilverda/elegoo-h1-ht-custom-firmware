@@ -476,7 +476,30 @@ int main(int argc, char* argv[]) {
     tap(ui, 434, 159, Action::displayTimeout);
     assert(ui.sliderValue() == 4);
     saveFrame(output, "display");
+    assert(hasLabel(lv_scr_act(), "Display") && hasLabel(lv_scr_act(), "Theme"));
+    assert(hasLabel(lv_scr_act(), "Amber") && hasLabel(lv_scr_act(), "Jade") && hasLabel(lv_scr_act(), "Paper"));
+    tap(ui, 146, 285, Action::themeDefault);
+    tap(ui, 236, 285, Action::themeAmber);
+    tap(ui, 326, 285, Action::themeJade);
+    tap(ui, 416, 285, Action::themePaper);
 
+    // Render a few pages in each other theme, then return to the default look.
+    constexpr const char* themeNames[]{"default", "amber", "jade", "paper"};
+    static_assert(sizeof themeNames / sizeof *themeNames == themeCount);
+    for (unsigned theme = 1; theme < themeCount; ++theme) {
+        ui.setTheme(theme);
+        cycle.settings.theme = theme;
+        const std::string name = themeNames[theme];
+        ui.show(Page::display, cycle);
+        saveFrame(output, (name + "-display").c_str());
+        ui.show(Page::home, cycle);
+        ui.update(cycle, sample);
+        saveFrame(output, (name + "-home").c_str());
+        ui.show(Page::settings, cycle);
+        saveFrame(output, (name + "-settings").c_str());
+    }
+    ui.setTheme(0);
+    cycle.settings.theme = 0;
     ui.show(Page::settings, cycle);
     tick();
     auto* settingsList = lv_obj_get_child(lv_obj_get_child(lv_scr_act(), -1), -1);

@@ -73,7 +73,8 @@ bool Settings::customValid() const {
 
 bool Settings::valid() const {
     if (!hasProfile(profile) || !customValid() ||
-        volume > 100 || displayTimeout >= sleepMinutes.size() || (soundMask & ~allSounds)) return false;
+        volume > 100 || displayTimeout >= sleepMinutes.size() || (soundMask & ~allSounds) ||
+        theme >= themeCount) return false;
     if (rotationSpeed < minRotationSpeed || rotationSpeed > rotationLimit() ||
         (rotationSpeed - minRotationSpeed) % rotationSpeedStep ||
         !rotationRuns || rotationRuns > maxRotationRuns) return false;

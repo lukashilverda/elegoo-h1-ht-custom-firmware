@@ -209,6 +209,7 @@ public:
     Application(Journal& journal, const SavedCycle& saved, Sensors& sensors, bool watchdogReady, bool powerOn) :
         journal_(journal), sensors_(sensors), cycle_(saved), faults_(journal.faults()), watchdogReady_(watchdogReady),
         powerOn_(powerOn) {
+        ui_.setTheme(cycle_.settings.theme);
         go(Page::boot);
     }
 
@@ -1047,6 +1048,19 @@ private:
             cycle_.settings.displayTimeout = ui_.sliderValue();
             deferSave(now);
             break;
+        case Action::themeDefault:
+        case Action::themeAmber:
+        case Action::themeJade:
+        case Action::themePaper: {
+            const unsigned theme = action == Action::themeAmber ? 1u : action == Action::themeJade ? 2u :
+                                   action == Action::themePaper ? 3u : 0u;
+            if (page_ != Page::display || cycle_.settings.theme == theme) break;
+            cycle_.settings.theme = theme;
+            ui_.setTheme(theme);
+            go(Page::display);
+            deferSave(now);
+            break;
+        }
         case Action::experimental: go(Page::experimental); break;
         case Action::fastRotation:
             if (!cycle_.optionsEditable()) break;
