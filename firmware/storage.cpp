@@ -27,6 +27,8 @@ constexpr unsigned precisionHeatFlag = 1u << 22;
 constexpr unsigned customHoldHighBit = 1u << 23;
 constexpr unsigned fastRotationFlag = 1u << 24;
 constexpr unsigned extraSpeedShift = 25;
+// The theme takes bits 28-29; older firmware leaves them zero, the default look.
+constexpr unsigned themeShift = 28;
 constexpr unsigned checkpointWords = 4;
 constexpr unsigned fullWords = 80;
 constexpr unsigned payloadAt = 5;
@@ -82,7 +84,7 @@ Payload pack(const Settings& s, const FaultHistory& faults) {
                  (s.filamentReminder ? 0u : skipFilamentReminder) |
                  (speed << rotationSpeedShift) | (runs << rotationRunsShift) |
                  (s.precisionHeat ? precisionHeatFlag : 0u) |
-                 (s.fastRotation ? fastRotationFlag : 0u) | (extra << extraSpeedShift) |
+                 (s.fastRotation ? fastRotationFlag : 0u) | (extra << extraSpeedShift) | (s.theme << themeShift) |
                  (s.customHumidityHoldMinutes / customTimeStepMinutes >= 128 ? customHoldHighBit : 0u);
     data[at] = s.lastProgram.temperature | ((s.lastProgram.minutes / customTimeStepMinutes) << 8) |
                (s.lastProgram.humidity << 16) | ((s.lastProgram.humidityHoldMinutes / customTimeStepMinutes) << 24);
@@ -126,6 +128,8 @@ Settings unpack(const Payload& data, FaultHistory& faults, bool powerOnSettings,
         if (humidityHoldSettings) {
             s.precisionHeat = (profiles & precisionHeatFlag) != 0;
             s.fastRotation = (profiles & fastRotationFlag) != 0;
+            const auto theme = (profiles >> themeShift) & 3u;
+            s.theme = theme < themeCount ? theme : 0u;
             if (profiles & customHoldHighBit) s.customHumidityHoldMinutes += 128 * customTimeStepMinutes;
         }
         s.filamentReminder = !(profiles & skipFilamentReminder);

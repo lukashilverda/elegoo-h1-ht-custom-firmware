@@ -150,6 +150,45 @@ void testFastRotation() {
     assert(!journal.load().settings.fastRotation);
 }
 
+// The theme is read back after a restart, alongside the option bits it shares a word with,
+// through checkpoints and across the switch to the other flash page.
+void testTheme() {
+    flash.fill(erased);
+    Journal journal;
+    Cycle cycle;
+    auto& settings = cycle.settings;
+    assert(Journal().load().settings.theme == 0);
+    settings.theme = themeCount;
+    assert(!settings.valid() && !journal.save(cycle.snapshot()));
+    settings.setFastRotation(true);
+    settings.rotation = Rotation::continuous;
+    settings.rotationSpeed = 200;
+    settings.precisionHeat = true;
+    for (unsigned i = 0; i < 40; ++i) {
+        settings.theme = (i * 3 + 1) % themeCount; // 1, 0, 3, 2, ...: every theme, and every change.
+        assert(journal.save(cycle.snapshot()));
+        Journal boot;
+        const auto saved = boot.load();
+        assert(saved.settings.theme == settings.theme);
+        assert(saved.settings.fastRotation && saved.settings.rotationSpeed == 200 && saved.settings.precisionHeat);
+    }
+
+    // A running cycle saves checkpoints only; the theme comes from the record they follow.
+    settings.theme = 2;
+    assert(journal.save(cycle.snapshot()));
+    assert(cycle.start(0, ready) == StartResult::started);
+    for (std::uint32_t now = 1000; now <= 600000; now += 1000) cycle.update(now, ready);
+    for (unsigned i = 0; i < 20; ++i) {
+        assert(journal.save(cycle.snapshot()));
+        Journal boot;
+        const auto saved = boot.load();
+        assert(saved.seconds && saved.settings.theme == 2);
+    }
+
+    // Back to the default look.
+    settings.theme = 0;
+    assert(journal.save(cycle.snapshot()) && Journal().load().settings.theme == 0);
+}
 void testNonStop() {
     flash.fill(erased);
     Journal journal;
@@ -1400,6 +1439,7 @@ int main() {
     testVentContactDuringDrying();
     testContinuousRotation();
     testFastRotation();
+    testTheme();
     testNonStop();
     testTiming();
     testDryingAt85();
