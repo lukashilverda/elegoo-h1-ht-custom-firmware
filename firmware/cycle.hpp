@@ -180,6 +180,7 @@ public:
     void deleteProfile(unsigned slot);
     bool saveProfile(unsigned slot, const Filament& filament);
     void selectCustom(unsigned temperature, unsigned minutes, unsigned humidity = 0, unsigned humidityHoldMinutes = 0);
+    void thermistorFault(std::uint32_t now) { if (running()) suspend(now, Notice::thermistor); }
     void thermostatFault(std::uint32_t now);
     unsigned totalSeconds() const { return totalSeconds_; }
     unsigned effectiveSeconds() const { return static_cast<unsigned>(effectiveMs_ / 1000); }
@@ -203,9 +204,8 @@ public:
     SavedCycle snapshot() const;
 
 private:
-    bool shouldReportOverTemperature(const Inputs& inputs) const {
-        return inputs.overTemperature && !settings.highTemperature;
-    }
+    bool hotReported_ = false;
+    unsigned reportedVents_ = 0;
     void advance(std::uint32_t now);
     void suspend(std::uint32_t now, Notice reason);
     void finish(Completion completion);

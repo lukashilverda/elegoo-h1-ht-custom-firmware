@@ -94,7 +94,7 @@ lv_obj_t* text(lv_obj_t* parent, const char* value, int x, int y,
 const char* faultMessage(Notice reason) {
     switch (reason) {
     case Notice::humidity: return "H01  Chamber temperature and humidity sensor unavailable.";
-    case Notice::thermistor: return "T01  Thermistor reading outside its valid range.";
+    case Notice::thermistor: return "T01  Check heater sensor and heating response.";
     case Notice::fan: return "F01  No feedback from the fan.";
     case Notice::exhaust: return "V01  Rear exhaust vent failed to reach its position.";
     case Notice::inlet: return "V02  Lower inlet vent failed to reach its position.";
@@ -102,7 +102,7 @@ const char* faultMessage(Notice reason) {
     case Notice::thermostat: return "P03  The heater's bimetal thermostat may have opened. Let the dryer cool. Use Manual fan if needed. After cooling, try again at a lower temperature.";
     case Notice::storage: return "S01  Could not save settings or cycle state.";
     case Notice::controller: return "C01  The watchdog did not start. Restart the dryer.";
-    case Notice::overTemperature: return "P02  Temperature limit reached. Let the dryer cool down.";
+    case Notice::overTemperature: return "P02  Overheating! Switch off and unplug the dryer.";
     default: return "The cycle is paused.";
     }
 }

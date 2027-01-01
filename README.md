@@ -56,9 +56,25 @@ With lid detection enabled, opening the lid pauses drying and closing it resumes
 
 ### Profiles and cycle editing
 
+Selecting a built-in or saved filament profile returns you to Home. The built-in programs retain their eight-hour defaults for compatibility with saved cycles. Check the spool manufacturer's instructions before starting. Some defaults differ from [ELEGOO's drying guide](https://wiki.elegoo.com/en/tips/fdm-filament-drying-and-storage-guide).
+
+| Material | Built-in program | ELEGOO guidance |
+| --- | --- | --- |
+| PLA | 55 °C for 8 h | 50–60 °C for 6 h |
+| PETG | 65 °C for 8 h | 55–65 °C for 8–10 h |
+| ABS | 70 °C for 8 h | 65–75 °C for 4–6 h |
+| ASA | 80 °C for 8 h | 65–75 °C for 4–8 h |
+| PAHT-CF | 80 °C for 8 h | [ELEGOO PAHT-CF](https://www.elegoo.com/products/paht-cf-filament-1-75mm-colored-1kg) specifies 85 °C for 8 h |
+
 Temperature and time changes are saved automatically. To save a named program, go to **Filament → My profiles → Save current as preset**.
 
 Pause an active cycle to edit its options, including the manual fan. Changing the total duration accounts for the time already spent drying.
+
+### Faults and alarms
+
+- **P02** monitors both valid temperature readings above 100 °C in all phases, including idle and experimental mode. Switch off and unplug the dryer. The alarm repeats at full volume until acknowledged. Acknowledging silences the alarm while the temperature remains high. Starting remains blocked.
+- **V01 / V02** can appear after Stop while the vents close. A persistent fault blocks both manual and automatic starts. After resolving the obstruction, use the vent test in Diagnostics to check movement again.
+- **T01** includes subzero heater readings and two experimental checks during drying. The firmware counts observed heater-on time. It pauses if the heater stays at least 15 °C below both raw and filtered chamber readings for 30 seconds, or fails to rise by 2 °C in three minutes while at least 5 °C below target. These thresholds still need physical validation.
 
 ### Startup and recovery
 

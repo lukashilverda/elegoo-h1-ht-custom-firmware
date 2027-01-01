@@ -103,7 +103,7 @@ public:
             const auto th = hal::thermistor::read();
             thermistorTenths_ = static_cast<int>(th.temperatureCelsius * 10.0f);
             reading_.thermistorHundredths = temperatureHundredths(th.temperatureCelsius);
-            const bool valid = th.withinCalibrationRange && thermistorTenths_ > -150;
+            const bool valid = th.withinCalibrationRange && th.temperatureCelsius >= 0.0f;
             reading_.thermistorValid = valid;
             reading_.thermistorAt = now;
         }
@@ -222,8 +222,15 @@ public:
         const bool testing = test_.active();
         const bool manual = manual_.active();
         const auto heatBudget = sensors_.heatBudget(now, testing);
-        cycle_.update(now, inputs);
-        if (manual) {
+        // Diagnostics handle their own vent feedback. P02 always takes priority.
+        if (inputs.overTemperature) {
+            cancelTest(now);
+            closeManual(now);
+        }
+        auto monitored = inputs;
+        if (test_.active() || manual_.active()) monitored.ventFaults = 0;
+        cycle_.update(now, monitored);
+        if (manual_.active()) {
             const auto telemetry = hardware::telemetry();
             const auto& report = telemetry.vents;
             manual_.update(now, hardware::airflowReady(), hardware::ventsReached(), hardware::ventFaults(),
@@ -231,7 +238,7 @@ public:
             reportManual(now, inputs, telemetry);
             // Manual control never heats.
             hardware::publish(manual_.outputs(), now, manual_.takeRestart());
-        } else if (testing) {
+        } else if (test_.active()) {
             test_.update(now, inputs, hardware::ventsReached(), hardware::airflowReady(), playing_ != Sound::test);
             if (test_.takeBuzzer()) play(Sound::test, now);
             if (!test_.active()) cycle_.stop();
@@ -249,7 +256,10 @@ public:
             const bool warmup = cycle_.phase() == Phase::drying && heatBudget > 0 &&
                                 inputs.filteredChamberTenths <= targetTenths - 50 && thermistor <= targetTenths - 60;
             const bool energized = heatingPermitted && !inputs.ventFaults && heat && hardware::heaterActive();
-            if (heatMonitor_.update(now, thermistor, energized)) {
+            if (response_.update(now, inputs, energized, target)) {
+                cycle_.thermistorFault(now);
+                hardware::inhibitHeat();
+            } else if (heatMonitor_.update(now, thermistor, energized)) {
                 cycle_.thermostatFault(now);
                 hardware::inhibitHeat();
             }
@@ -259,7 +269,7 @@ public:
         if (cycle_.running()) sampleChart(inputs);
         if (cycle_.phase() != before || cycle_.notice() != beforeNotice) {
             checkpoint_ = true;
-            if (cycle_.phase() == Phase::finished) {
+            if (cycle_.phase() == Phase::finished && cycle_.notice() == Notice::none) {
                 action = Action::none;
                 showFinished(now);
             } else if (cycle_.notice() != Notice::none) {
@@ -422,7 +432,8 @@ private:
 
     void setNote() {
         const auto frequency = melody_.notes[noteIndex_].frequency;
-        const auto volume = playing_ == Sound::test && !cycle_.settings.volume ? 50u : cycle_.settings.volume;
+        const auto volume = cycle_.notice() == Notice::overTemperature ? 100u :
+                            playing_ == Sound::test && !cycle_.settings.volume ? 50u : cycle_.settings.volume;
         hal::buzzer::setVolume(volume);
         if (frequency == 0) hal::buzzer::setEnabled(false);
         else if (frequency == steadyBuzzer && volume == 100) hal::buzzer::setEnabled(true);
@@ -431,7 +442,8 @@ private:
 
     void play(Sound sound, std::uint32_t now) {
         const auto category = soundCategory(sound);
-        if (category && (!(cycle_.settings.soundMask & category) || !cycle_.settings.volume)) return;
+        if (cycle_.notice() != Notice::overTemperature && category &&
+            (!(cycle_.settings.soundMask & category) || !cycle_.settings.volume)) return;
         if (playing_ == Sound::fault && sound != Sound::fault && sound != Sound::test) return;
         playing_ = sound;
         melody_ = melodyFor(sound);
@@ -451,7 +463,8 @@ private:
         while (now - noteAt_ >= melody_.notes[noteIndex_].duration) {
             noteAt_ += melody_.notes[noteIndex_].duration;
             if (++noteIndex_ == melody_.count) {
-                silence();
+                if (cycle_.notice() == Notice::overTemperature) play(Sound::fault, now);
+                else silence();
                 return;
             }
         }
@@ -485,7 +498,9 @@ private:
         }
         const bool automatic = trigger != StartTrigger::manual;
         switch (cycle_.start(now, inputs, trigger)) {
-        case StartResult::unavailable: return;
+        case StartResult::unavailable:
+            if (cycle_.notice() == Notice::exhaust || cycle_.notice() == Notice::inlet) go(Page::fault);
+            return;
         case StartResult::finished:
             hardware::publish(cycle_.outputs(now), now);
             showFinished(now);
@@ -521,7 +536,10 @@ private:
             play(Sound::start, outputNow);
         }
         // Automatic lid resume continues the same program and P03 history.
-        if (trigger != StartTrigger::lidClosed) heatMonitor_.reset();
+        if (trigger != StartTrigger::lidClosed) {
+            heatMonitor_.reset();
+            response_ = {};
+        }
     }
 
     void showFinished(std::uint32_t now) {
@@ -585,6 +603,7 @@ private:
             else go(alertReturn_);
             break;
         case Page::fault:
+            if (cycle_.notice() == Notice::overTemperature) silence();
             if (cycle_.notice() == Notice::thermostat) {
                 stop(now, false);
                 break;
@@ -865,10 +884,8 @@ private:
             }
             const auto previous = cycle_.settings.profile;
             cycle_.selectProfile(index - first);
-            if (cycle_.settings.profile != previous) {
-                checkpoint_ = true;
-                go(Page::presets);
-            }
+            if (cycle_.settings.profile != previous) checkpoint_ = true;
+            if (cycle_.settings.profile == index - first) go(Page::home);
             return;
         }
         if (index >= edit && index - edit < savedProfileCount) {
@@ -1151,6 +1168,7 @@ private:
     FaultHistory faults_;
     const bool watchdogReady_;
     const bool powerOn_;
+    HeaterResponse response_;
     HeatMonitor heatMonitor_;
     SelfTest test_;
     ManualControl manual_;
