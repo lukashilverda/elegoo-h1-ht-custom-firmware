@@ -4,6 +4,19 @@
 
 namespace h1::cold {
 
+// Count only observed heater-on time, excluding interlocks and missed samples.
+class HeaterResponse {
+public:
+    bool update(std::uint32_t now, const Inputs& in, bool energized, unsigned target);
+private:
+    bool active_ = false;
+    bool belowAir_ = false;
+    std::uint32_t last_ = 0;
+    unsigned lowMs_ = 0;
+    unsigned flatMs_ = 0;
+    int baseline_ = 0;
+};
+
 class HeatMonitor {
 public:
     bool update(std::uint32_t now, int heaterTenths, bool energized);

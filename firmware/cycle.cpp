@@ -205,10 +205,14 @@ StartResult Cycle::start(std::uint32_t now, const Inputs& inputs, StartTrigger t
         finish(settings.humidityTarget() ? Completion::humidityTimeLimit : Completion::time);
         return StartResult::finished;
     }
-    if (shouldReportOverTemperature(inputs)) return StartResult::tooHot;
+    if (inputs.overTemperature) return StartResult::tooHot;
     if (inputs.lidOpen && (settings.lidDetection || trigger != StartTrigger::manual)) return StartResult::closeLid;
     if (!inputs.chamberValid || !inputs.thermistorValid) return StartResult::waitingForSensors;
-    if (trigger != StartTrigger::manual && inputs.ventFaults) return StartResult::unavailable;
+    if (inputs.ventFaults) {
+        notice_ = inputs.ventFaults & 1u ? Notice::exhaust : Notice::inlet;
+        powerOnBlocked_ = true;
+        return StartResult::unavailable;
+    }
 
     if (trigger == StartTrigger::powerOn) selectPowerOnProgram();
     const bool freshStart = phase_ == Phase::idle;
@@ -217,7 +221,7 @@ StartResult Cycle::start(std::uint32_t now, const Inputs& inputs, StartTrigger t
         elapsedMs_ = effectiveMs_ = 0;
     }
     if (!nonStop_) settings.lastProgram = settings.program();
-    powerOnBlocked_ = false;
+    powerOnBlocked_ = hotReported_ = false;
     const int target = static_cast<int>(settings.targetCelsius()) * 10;
     const bool warm = inputs.filteredChamberTenths >= target || inputs.thermistorTenths >= target;
     phase_ = warm ? Phase::warmStart : Phase::drying;
@@ -277,6 +281,8 @@ void Cycle::stop() {
 }
 
 void Cycle::acknowledge() {
+    if (notice_ == Notice::exhaust) reportedVents_ |= 1u;
+    if (notice_ == Notice::inlet) reportedVents_ |= 2u;
     notice_ = Notice::none;
     if (phase_ == Phase::finished) stop();
 }
@@ -296,12 +302,24 @@ void Cycle::setManualFan(unsigned percent, bool lidOpen) {
 void Cycle::update(std::uint32_t now, const Inputs& inputs) {
     const unsigned elapsed = now - lastTick_;
     const bool lidPause = inputs.lidOpen && settings.lidDetection;
-    const bool reportOverTemperature = shouldReportOverTemperature(inputs);
     if (lidPause) manualFan_ = 0;
-    if (waitingForLid()) {
-        if (reportOverTemperature) suspend(now, Notice::overTemperature);
-        else if (inputs.ventFaults & 1u) suspend(now, Notice::exhaust);
-        else if (inputs.ventFaults & 2u) suspend(now, Notice::inlet);
+    if (!inputs.overTemperature) hotReported_ = false;
+    reportedVents_ &= inputs.ventFaults;
+    if (!running()) {
+        Notice fault = Notice::none;
+        if (inputs.overTemperature && !hotReported_) {
+            hotReported_ = true;
+            fault = Notice::overTemperature;
+        } else if (notice_ == Notice::none || waitingForLid()) {
+            const unsigned fresh = inputs.ventFaults & ~reportedVents_;
+            if (fresh & 1u) fault = Notice::exhaust;
+            else if (fresh & 2u) fault = Notice::inlet;
+        }
+        if (fault != Notice::none && notice_ != fault) {
+            if (phase_ == Phase::paused) suspend(now, fault);
+            else notice_ = fault;
+            powerOnBlocked_ = true;
+        }
     }
     if (phase_ == Phase::paused && pendingVentClose_ &&
         (lidPause || now - pausedAt_ >= pauseCloseMs)) {
@@ -336,8 +354,10 @@ void Cycle::update(std::uint32_t now, const Inputs& inputs) {
     }
 
     Notice reason = Notice::none;
-    if (reportOverTemperature) reason = Notice::overTemperature;
-    else if (!inputs.thermistorValid) reason = Notice::thermistor;
+    if (inputs.overTemperature) {
+        hotReported_ = true;
+        reason = Notice::overTemperature;
+    } else if (!inputs.thermistorValid) reason = Notice::thermistor;
     else if (!inputs.chamberValid) reason = Notice::humidity;
     else if (inputs.ventFaults & 1u) reason = Notice::exhaust;
     else if (inputs.ventFaults & 2u) reason = Notice::inlet;

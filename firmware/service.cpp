@@ -2,6 +2,30 @@
 
 namespace h1::cold {
 
+bool HeaterResponse::update(std::uint32_t now, const Inputs& in, bool energized, unsigned target) {
+    const auto gap = now - last_;
+    const unsigned elapsed = active_ && gap <= 330 ? gap : 0;
+    active_ = energized;
+    last_ = now;
+    if (!energized) return false;
+
+    const int heater = in.thermistorTenths;
+    const bool low = in.chamberValid && in.humidityTenths >= 0 &&
+                     heater + 150 <= in.chamberTenths && heater + 150 <= in.filteredChamberTenths;
+    lowMs_ = low && belowAir_ ? lowMs_ + elapsed : 0;
+    belowAir_ = low;
+
+    // Require a measurable rise only when well below the setpoint.
+    if (heater + 50 > static_cast<int>(target) * 10 || heater >= baseline_ + 20) {
+        baseline_ = heater;
+        flatMs_ = 0;
+    } else {
+        if (heater < baseline_) baseline_ = heater;
+        flatMs_ += elapsed;
+    }
+    return lowMs_ >= 30000 || flatMs_ >= 180000;
+}
+
 bool HeatMonitor::update(std::uint32_t now, int heater, bool energized) {
     constexpr int clearRise = 80;
     constexpr int drop = 50;

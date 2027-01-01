@@ -153,7 +153,7 @@ class Board:
             if self.has_real_inputs and self.watchdog_started:
                 if self.started_heating_at is not None and now - self.started_heating_at >= self.cut_heating_after:
                     if self.expect_fault:
-                        if self.saw_screen_label and len(self.buzzer_notes) >= 6:
+                        if self.saw_screen_label and len(self.buzzer_notes) >= (12 if self.expected_label == b'P02' else 6):
                             assert not self.heating
                             cpu.emu_stop()
                             return
@@ -284,11 +284,11 @@ class Board:
         checksum = zlib.crc32(data)
         self.cpu.mem_write(JOURNAL, struct.pack("<IIII", header, sequence, payload, checksum))
 
-    def load_config(self, seconds, power_on=None, reminder=True, display_timeout=0):
+    def load_config(self, seconds, power_on=None, reminder=True, display_timeout=0, volume=100):
         sequence = 1
         total = 8 * 60 * 60 if seconds else 0
         program = 55 | (16 << 8)
-        settings = [1 | (1 << 9) | (1 << 10) | (100 << 16) | (display_timeout << 24), program]
+        settings = [1 | (1 << 9) | (1 << 10) | (volume << 16) | (display_timeout << 24), program]
         settings += [0, 0, 0, 0, program] * 8 + [0] * 30
         header = 0x48435433
         if power_on is not None:
@@ -315,7 +315,7 @@ class Board:
         if not reminder:
             self.load_config(0, power_on=0xff, reminder=False)
         if fault == "over_temperature":
-            self.load_saved_cycle(0x60)  # Default setpoint, notifications off.
+            self.load_config(0, volume=0)  # All sound categories disabled, volume zero.
             self.expected_label = b"P02"
         elif fault == "sensor":
             self.load_saved_cycle(0x60)  # Idle, lid detection and rotation on, notifications off.
@@ -375,7 +375,8 @@ class Board:
         intervals = [current - previous for previous, current in zip(thermistor_samples, thermistor_samples[1:])]
         assert len(intervals) >= 3 and all(200 <= interval <= 210 for interval in intervals), intervals
         if fault:
-            assert self.saw_screen_label and self.buzzer_notes == [880, 1320, 1760] * 2, self.buzzer_notes
+            repeats = 4 if fault == "over_temperature" else 2
+            assert self.saw_screen_label and self.buzzer_notes == [880, 1320, 1760] * repeats, self.buzzer_notes
         else:
             if reminder:
                 assert self.warning_at is not None and self.buzzer_notes == BOOT_NOTES + [988, 1319, 1568]

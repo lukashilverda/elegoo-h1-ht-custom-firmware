@@ -904,19 +904,20 @@ void testExperimentalTemperatureLimit() {
     hot.overTemperature = true;
     hot.thermistorTenths = 1010;
 
-    assert(cycle.start(0, hot) == StartResult::started && cycle.phase() == Phase::warmStart);
-    cycle.update(1000, ready);
+    assert(cycle.start(0, hot) == StartResult::tooHot);
+    assert(cycle.start(1000, ready) == StartResult::started);
     cycle.update(2000, hot);
-    assert(cycle.running() && cycle.notice() == Notice::none && cycle.outputs(2000).fan);
+    assert(!cycle.running() && cycle.notice() == Notice::overTemperature);
+    cycle.acknowledge();
+    cycle.update(3000, hot);
+    assert(cycle.notice() == Notice::none && cycle.start(3000, hot) == StartResult::tooHot);
+    cycle.update(4000, ready);
+    cycle.update(4100, hot);
+    assert(cycle.notice() == Notice::overTemperature);
+    cycle.acknowledge();
+    assert(cycle.start(5000, ready) == StartResult::started);
 
-    auto open = hot;
-    open.lidOpen = true;
-    cycle.update(3000, open);
-    cycle.update(4000, hot);
-    assert(cycle.waitingForLid());
-    assert(cycle.start(5000, ready, StartTrigger::lidClosed) == StartResult::started);
-
-    auto invalid = hot;
+    auto invalid = ready;
     invalid.chamberValid = false;
     cycle.update(6000, invalid);
     assert(cycle.phase() == Phase::paused && cycle.notice() == Notice::humidity);
@@ -1331,6 +1332,49 @@ void testManualControl() {
 }
 
 void testService() {
+    Cycle idle;
+    auto sample = ready;
+    idle.start(0, ready);
+    idle.stop();
+    sample.ventFaults = 1;
+    idle.update(10000, sample);
+    assert(idle.phase() == Phase::idle && idle.notice() == Notice::exhaust);
+    idle.acknowledge();
+    idle.update(10100, sample);
+    assert(idle.notice() == Notice::none && idle.start(10200, sample) == StartResult::unavailable);
+    idle.acknowledge();
+    idle.update(10300, ready);
+    sample.ventFaults = 2;
+    idle.update(10400, sample);
+    assert(idle.notice() == Notice::inlet);
+    sample.overTemperature = true;
+    idle.update(10500, sample);
+    assert(idle.notice() == Notice::overTemperature && idle.snapshot().powerOnBlocked);
+    idle.acknowledge();
+    idle.update(10600, ready);
+    idle.selectCustom(55, 30);
+    assert(idle.start(11000, ready) == StartResult::started);
+    idle.update(1811000, ready);
+    assert(idle.phase() == Phase::finished);
+    idle.update(1811100, sample);
+    assert(idle.notice() == Notice::overTemperature);
+
+    HeaterResponse response;
+    sample = ready;
+    sample.thermistorTenths = 220;
+    sample.humidityTenths = 300;
+    sample.chamberTenths = sample.filteredChamberTenths = 400;
+    for (unsigned ms = 0; ms < 30000; ms += 100) assert(!response.update(ms, sample, true, 55));
+    assert(response.update(30000, sample, true, 55));
+    response = {};
+    sample.chamberTenths = sample.filteredChamberTenths = 220;
+    for (unsigned ms = 0; ms < 180000; ms += 100) assert(!response.update(ms, sample, true, 55));
+    assert(!response.update(180000, sample, false, 55));
+    assert(!response.update(240000, sample, true, 55));
+    assert(response.update(240100, sample, true, 55));
+    sample.thermistorTenths += 25;
+    assert(!response.update(240200, sample, true, 55));
+
     HeatMonitor monitor;
     assert(!monitor.update(0, 200, true));
     assert(!monitor.update(60000, 810, true));
